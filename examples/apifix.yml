@@ -9,5 +9,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: TalMatalon/apifix@v0
+      - uses: TalMatalon/apifix@main
         with: {mode: pr}
