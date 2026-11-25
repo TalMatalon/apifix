@@ -1,0 +1,9 @@
+{
+  "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+  "checked": "2026-11-17",
+  "provider": "anthropic",
+  "entries": [
+    {"shutdown": "2026-11-30", "kind": "model", "map": {"claude-sonnet-4-5-20250929": "claude-sonnet-5-5"}, "note": ""},
+    {"shutdown": "2026-11-30", "kind": "model", "map": {"claude-sonnet-4-5": "claude-sonnet-5-5"}, "note": "Alias of the retiring snapshot (not listed by id on the official page): confirm before changing."}
+  ]
+}

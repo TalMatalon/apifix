@@ -1,0 +1,36 @@
+name: "apifix: fix retiring AI model ids"
+description: "Finds OpenAI/Anthropic models and endpoints that are being retired and opens a pull request with the safe fixes."
+branding: {icon: "tool", color: "green"}
+inputs:
+  mode:
+    description: "pr = open a fix PR; check = fail the job if anything will break"
+    default: "pr"
+  before:
+    description: "Only shutdowns on or before this date (YYYY-MM-DD). Empty = all known."
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@v5
+      with: {python-version: "3.12"}
+    - name: Scan
+      shell: bash
+      run: |
+        ARGS=""; [ -n "${{ inputs.before }}" ] && ARGS="--before ${{ inputs.before }}"
+        python3 "${{ github.action_path }}/apifix.py" scan . $ARGS | tee /tmp/apifix-report.txt || true
+        if [ "${{ inputs.mode }}" = "check" ] && ! grep -q "^No retiring" /tmp/apifix-report.txt; then exit 1; fi
+    - name: Fix
+      if: inputs.mode == 'pr'
+      shell: bash
+      run: |
+        ARGS=""; [ -n "${{ inputs.before }}" ] && ARGS="--before ${{ inputs.before }}"
+        python3 "${{ github.action_path }}/apifix.py" fix . $ARGS > /tmp/apifix-fix.txt
+        { echo "Automated fix for AI models and endpoints that are being retired."; echo; echo '```'; cat /tmp/apifix-report.txt; echo '```'; echo; echo "Items marked REVIEW were not changed and need a person."; } > /tmp/apifix-body.md
+    - name: Open pull request
+      if: inputs.mode == 'pr'
+      uses: peter-evans/create-pull-request@v6
+      with:
+        branch: apifix/retiring-models
+        title: "Fix AI model ids that are being retired"
+        commit-message: "Replace retiring AI model ids (apifix)"
+        body-path: /tmp/apifix-body.md

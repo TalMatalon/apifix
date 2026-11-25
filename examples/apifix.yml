@@ -1,0 +1,13 @@
+# Copy to .github/workflows/apifix.yml in your repo. Runs weekly and on demand.
+name: apifix
+on:
+  schedule: [{cron: "0 6 * * 1"}]
+  workflow_dispatch:
+permissions: {contents: write, pull-requests: write}
+jobs:
+  apifix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: TalMatalon/apifix@v0
+        with: {mode: pr}
