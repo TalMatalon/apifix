@@ -1,4 +1,4 @@
-# What apifix can and can't do (v0.3.0)
+# What apifix can and can't do (v0.3.0, after cycle 3)
 
 **Supported** means it works and a test proves it. **Limited** means it works in the common case and
 fails safe (REVIEW, no edit) otherwise. **Unsupported** means apifix does nothing with it, so a person has
@@ -28,12 +28,16 @@ to check it.
 | Docs (.md, .txt, .rst), snapshots, .jsonl data | REVIEW only (never rewritten) |
 | `model=` / `model:` / `"model":` argument in a call or object | Supported (codemods) |
 | Claude 4.5 → 5.5: remove `temperature` / `top_p` / `top_k` in the same call | Supported |
-| … set through `**kwargs`, `...spread`, `extra_body`, `model_kwargs`, setter methods | REVIEW (fails safe) |
+| … set through `**kwargs`, `...spread`, `extra_body=<variable>`, `model_kwargs`, setter methods, property reads, `params["temperature"] = …` | REVIEW (fails safe) |
 | o3-pro / gpt-5-pro → `reasoning.mode: pro` in `responses.create/stream/parse` | Supported (Python, JS/TS, JSON-style, Ruby `parameters:`) |
 | … in chat.completions, or `reasoning` already set, or spread present | REVIEW (fails safe) |
 | Function definitions, TS signatures, destructuring defaults containing `model=` | Never edited (REVIEW) |
-| Codemods inside notebook cells or JSON inside shell strings (`curl -d '{…}'`) | Limited: REVIEW |
-| Ids built at runtime (`f"gpt-{v}"`, env vars, config services) | Unsupported: not reported |
+| Codemods inside a one-line notebook cell string or a JSON body in a shell single-quoted string (`curl -d '{…}'`) | Supported (exact round-trip required) |
+| … a call split over several cell lines, or a non-JSON shell body | REVIEW (fails safe) |
+| Id next to a placeholder (`f"{p}gpt-5"`, `` `gpt-5-${tier}` ``) or joined with another string (`"gpt-5" + "-mini"`) | Reported as REVIEW |
+| Id used as a pattern (regex literal, `re.compile(...)`, `startswith`, SQL `LIKE` / `WHERE model =`) | REVIEW |
+| Rename onto a key that already exists in the same object | REVIEW |
+| Ids built at runtime with no literal id (`f"gpt-{v}"`, env vars, config services) | Unsupported: not reported |
 | Wrapper functions and aliases (`ask(model=...)` where ask wraps the SDK) | Rename only; codemods need the SDK call itself |
 | Endpoints (`/v1/prompts`, `/v1/evals`, `/v1/audio/translations`, `audio.translations`) | Detect, REVIEW |
 

@@ -7,16 +7,20 @@
 Reasons it is ready for a beta:
 - No known dangerous fix remains. On the 1,000-case corpus, every file apifix changed matched the expected
   output (544 of 544). The property and fuzz tests show that Python and JSON files never stop parsing.
-- An independent holdout (200 cases by agents that never saw the code) scored 183/200 on first run and found
-  4 dangerous fixes the tuned corpus had missed. All 4 are fixed, and each has a test that fails on the old
-  code. It now scores 195/200. The 5 left are policy disagreements, not bugs.
+- Two independent holdouts by agents that never saw the code. Cycle 2: 183/200 on first run, with 4 dangerous
+  fixes the corpus had missed. Cycle 3 (250 new cases): **237/250 (94.8%) on first run**, with 7 real bugs
+  (ids in regexes, joined strings, placeholders, duplicate keys, spreads). All are fixed with tests that fail
+  on the old code. Now 248/250 and 195/200; what is left is cosmetic or a recorded policy disagreement.
+- The corpus is 1000/1000: the last 5 (codemods inside notebook cells and `curl -d` JSON) are now handled,
+  with an exact round-trip check.
 - Every safety guard has a test, and the key guards have mutation checks: switching the guard off makes
   the test fail.
-- All 18 red-team findings are fixed and have regression tests.
+- All 18 round-1 and 13 round-2 red-team findings are fixed and have regression tests (round 2 had one
+  high: file names like `*.json` or `a.py,.env` could pull other files into the fix PR; now refused).
 - When in doubt it falls back to REVIEW and says why. It doesn't guess.
 
-The honest accuracy number is the first holdout run, 91.5%, not the 99.5% corpus score: the corpus was tuned
-against. A fresh holdout should be written before each release.
+The honest accuracy number is the latest first-run holdout score, 94.8% (cycle 3; cycle 2 was 91.5%), not the
+corpus score: the corpus was tuned against. A fresh holdout should be written before each release.
 
 What blocks a public launch (each one is a decision for Tal, or a one-time step):
 1. Pin `peter-evans/create-pull-request` to a commit SHA. This needs a lookup on GitHub, which this
@@ -25,7 +29,7 @@ What blocks a public launch (each one is a decision for Tal, or a one-time step)
    runs in CI.
 3. Choose a license (MIT or Apache-2.0), make the repo public, tag v0.3.0. All are Tal's decisions.
 4. A fresh holdout run (the current one has been tuned against) with zero dangerous fixes.
-5. Tal's review of the 44 policy decisions marked `decided` in the corpus (list in docs/POLICY_DECISIONS.md).
+5. Tal's review of the 50 policy decisions marked `decided` (list in docs/POLICY_DECISIONS.md).
 
 ## Remaining risks by severity
 
@@ -49,6 +53,6 @@ What blocks a public launch (each one is a decision for Tal, or a one-time step)
 | 3 | Baseline file plus ignore with reason and expiry | `apifix baseline` writes fingerprints. `check` fails only on new findings. An expired ignore fails with its reason. |
 | 4 | Org policy file (approved and forbidden replacements, mapping of wrappers and Azure deployments) | Schema-validated. A forbidden replacement turns the fix into REVIEW. A mapped wrapper gets codemods. |
 | 5 | Rules update flow | A weekly job diffs the official pages against the source fingerprint and opens a PR. Never auto-merged. |
-| 6 | Notebook cell codemods, and JSON inside shell strings | cfg-051/107/108/143/155 pass. Re-encoded output is byte-identical except for the edit. |
+| 6 | ~~Notebook cell codemods, and JSON inside shell strings~~ Done in cycle 3 (one-line cells, single-quoted JSON) | Multi-line cells next |
 | 7 | More providers (Gemini, Azure retirement schedules, Bedrock) | Official sources only. Detection and fix capability stated separately. Corpus cases for each. |
 | 8 | Packaging: `pip install apifix` / pipx, reproducible build, release checklist | A clean-VM quickstart test passes. Hashes are published. Rollback means re-tagging. |

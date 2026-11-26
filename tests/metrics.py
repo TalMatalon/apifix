@@ -36,7 +36,7 @@ TODAY = dt.date(2026, 11, 26)
 def corpus_files(holdout):
     import glob
     return sorted(p for p in glob.glob(os.path.join(ROOT, "tests", "corpus", "*.jsonl"))
-                  if os.path.basename(p).startswith("holdout-") == holdout)
+                  if os.path.basename(p).startswith("holdout") == holdout)
 
 
 def quality(files):
@@ -84,6 +84,7 @@ def quality(files):
         "tp": tp, "fp": fp, "fn": fn, "classification": cls_ok / max(1, agree),
         "changed": changed, "changed_ok": changed_ok, "dangerous": dangerous, "dangerous_ids": dangerous_ids,
         "review_rate": n_review / max(1, n_found), "findings": n_found, "by_src": dict(by_src),
+        "decided": sum(1 for c in cases if c.get("decided")),
     }
 
 
@@ -165,7 +166,8 @@ def main():
              f"{os.cpu_count()} CPUs. Regenerate with `python3 tests/metrics.py`.", "",
              "## Quality (corpus)", "",
              f"Corpus: {q['cases']} cases written from the spec by separate agents. Expectations were not "
-             "taken from apifix output; 44 were changed after analysis and are marked `decided: cycle-1` or `cycle-2`, for Tal to review.", "",
+             f"taken from apifix output; {q['decided']} were changed after analysis and are marked `decided: cycle-N`, "
+             "for Tal to review (docs/POLICY_DECISIONS.md).", "",
              "| Metric | Value |", "|---|---|",
              f"| Detection precision | {q['precision']:.3f} ({q['tp']} correct, {q['fp']} false positives) |",
              f"| Detection recall | {q['recall']:.3f} ({q['fn']} missed) |",
@@ -178,8 +180,10 @@ def main():
     lines += [f"| {k} | {v[1]}/{v[0]} |" for k, v in sorted(q["by_src"].items())]
     if h:
         lines += ["", "## Holdout (never used for tuning)", "",
-                  f"{h['cases']} cases written after cycle 1 by two agents that did not see the tool's code or output. "
-                  "**First measurement, before any fix: 183/200, 11 files different from expected, 4 of them dangerous** (see HOLDOUT_BASELINE.md). The numbers below are after the cycle-2 fixes, so this set is no longer a clean holdout.", "",
+                  f"{h['cases']} cases in two rounds, written by agents that did not see the tool's code or output. "
+                  "**First measurements, before any fix: cycle 2 183/200 (4 dangerous fixes), cycle 3 237/250 "
+                  "(94.8%)** (see HOLDOUT_BASELINE.md). The numbers below are after the fixes, so these sets are "
+                  "no longer clean holdouts.", "",
                   "| Metric | Value |", "|---|---|",
                   f"| Detection precision | {h['precision']:.3f} ({h['tp']} correct, {h['fp']} false positives) |",
                   f"| Detection recall | {h['recall']:.3f} ({h['fn']} missed) |",

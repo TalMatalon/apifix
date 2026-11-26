@@ -1,6 +1,6 @@
 # Policy decisions to review
 
-Each line is a corpus case whose expectation was changed after analysis. In every case the
+Each line is a corpus or holdout case whose expectation was changed after analysis. In every case the
 new expectation is the one that can't break code, or matches a file type apifix now scans. Tal: mark any
 you disagree with and the behaviour will be changed.
 
@@ -50,9 +50,20 @@ you disagree with and the behaviour will be changed.
 | cycle-2 | py-041 | a LiteLLM model_name is a public alias clients send; renaming it breaks callers: REVIEW (holdout agreed) |
 | cycle-2 | py-129 | startsWith/startswith is a prefix match, not a model choice; renaming changes logic: REVIEW |
 | cycle-2 | py-179 | client.evals.* calls the read-only /v1/evals API: reported as REVIEW (rules now list evals.create, evals.runs.create) |
+| cycle-3 | adv-073 | a `model_name=` keyword argument (LangChain) is the real model and is renamed; only `model_name:` (LiteLLM config key, public alias) stays REVIEW (holdout3-adv-095 agreed) |
+| cycle-3 | adv-115 | the codemod now runs inside a one-line notebook cell string when the string round-trips exactly and the edited line still parses: AUTO |
+| cycle-3 | holdout-adv-010 | a `**kw` / `...spread` in the call may carry temperature from another file, so the codemod can't prove the call is safe: REVIEW (holdout3-adv-044 disagreed; the safer side wins) |
+| cycle-3 | js-121 | an id followed by `-${x}` is reported as REVIEW (built at runtime, may be another retiring id), never edited (holdout3-adv-089 agreed) |
+| cycle-3 | js-130 | an id inside a regex literal or pattern call is matching, not choosing: REVIEW (holdout3-adv-075 and real-088 agreed) |
+| cycle-3 | js-132 | renaming would duplicate an existing key or case label, which changes behavior: REVIEW (holdout3-adv-092 and holdout-real-025 agreed) |
+| cycle-3 | py-041 | a `model_name=` keyword argument (LangChain) is the real model and is renamed; only `model_name:` (LiteLLM config key, public alias) stays REVIEW (holdout3-adv-095 agreed) |
+| cycle-3 | py-103 | an id followed by `-{x}` is reported as REVIEW (built at runtime, may be another retiring id), never edited (holdout3-adv-089 agreed) |
+| cycle-3 | py-128 | a SQL comparison (WHERE model = '...') in a code string filters history, like .sql files: REVIEW (holdout3-adv-077 agreed) |
 
 Holdout disagreements kept as they are (apifix's behaviour is kept):
 
 - holdout-adv-072: `create(**{"model": "o3-pro"})`. apifix edits the dict literal, and the result is valid and equivalent. The case expected REVIEW.
-- holdout-real-025: a historical price table keyed by `gpt-5`. apifix renames it. Detecting price tables needs a policy file (follow-up #4).
+- holdout-real-025: a historical price table. `gpt-5` is now REVIEW (its replacement is already a key there), but `gpt-5-mini` is still renamed. Detecting price tables needs a policy file (follow-up #4).
 - holdout-real-026 / -054: same finding, reported under the SDK or gateway spelling (`evals.create`, `claude-sonnet-4.5`) rather than the id the case named.
+- holdout3-adv-090: `` `${provider}/gpt-5` ``. apifix renames it, like a literal `openai/gpt-5` prefix. The case expected REVIEW.
+- holdout3-adv-038: the last JS property is dropped together with its comma. Valid output; the case kept the comma.

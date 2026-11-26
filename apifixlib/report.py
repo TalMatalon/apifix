@@ -95,7 +95,7 @@ def github_annotations(findings, root=".", out=None):
         if f["note"]:
             msg += " " + f["note"]
         path = os.path.relpath(os.path.join(root, f["file"])).replace(os.sep, "/")
-        _p(out, f"::{level} file={_esc_prop(path)},line={int(f['line'])},col={int(f['col'])},"
+        _p(out, f"::{level} file={_esc_prop(clean(path))},line={int(f['line'])},col={int(f['col'])},"
                 f"title=apifix::{_esc_data(clean(msg))}")
 
 
@@ -172,9 +172,21 @@ def json_report(findings, meta, out=None, skipped=None, extra=None):
 
 
 def unified_diff(diffs, out=None):
+    """Repo text is printed as-is (a diff must be exact), so it is fenced with random stop-commands: no line
+    of it can act as a GitHub workflow command. Lines are split on \n only, like apply.py writes them."""
     out = _out(out)
+    if not diffs:
+        return
+    token = secrets.token_hex(16)
+    out.write(f"::stop-commands::{token}\n")
     for rel in sorted(diffs):
         before, after = diffs[rel]
-        for line in difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                         f"a/{rel}", f"b/{rel}"):
-            out.write(clean_ws(line) if line.endswith("\n") else clean_ws(line) + "\n\\ No newline at end of file\n")
+        for line in difflib.unified_diff(_lines(before), _lines(after), f"a/{clean(rel)}", f"b/{clean(rel)}"):
+            line = clean_ws(line)
+            out.write(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    out.write(f"::{token}::\n")
+
+
+def _lines(text):
+    parts = text.split("\n")
+    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])

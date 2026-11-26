@@ -13,6 +13,7 @@ Contract for every transformation:
 - Post-check: apply.py re-parses the file (Python, JSON) or re-checks bracket balance (others) and refuses
   the write if the result is worse than the input.
 """
+import bisect
 import functools
 import json
 import re
@@ -174,10 +175,19 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None, reject_ke
         return None, "the model id is inside a list, not passed as `model`"
     if is_signature(text, open_pos, close_pos):
         return None, "the model id is a default in a function definition, not a call"
-    items = parse_items(text, st, open_pos, close_pos, ext)
-    mi = next((k for k, it in enumerate(items) if it.start <= model_start < it.end), None)
+    # Parsed once per container (a container with N findings must not cost N^2).
+    cache = st.__dict__.setdefault("_items_cache", {})
+    if open_pos not in cache:
+        its = parse_items(text, st, open_pos, close_pos, ext)
+        cache[open_pos] = (its, [it.start for it in its], sum(it.key == "model" for it in its))
+    items, starts, n_model = cache[open_pos]
+    mi = bisect.bisect_right(starts, model_start) - 1
+    if mi < 0 or not (items[mi].start <= model_start < items[mi].end):
+        mi = None
     if mi is None or items[mi].key != "model" or items[mi].sep is None:
         return None, "the model id is not passed directly as a `model` argument"
+    if n_model > 1:
+        return None, "`model` is set more than once here; which one wins depends on the language"
     model = items[mi]
     if text[open_pos] == "{" and model.sep == "=":
         return None, "this looks like a destructuring default, not a call"
@@ -209,6 +219,8 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None, reject_ke
             continue
         if it.spread and (drop or add):
             return None, "the call also passes arguments through a spread (`**`/`...`), which may set them"
+        if drop and it.key in PASSTHROUGH and re.fullmatch(r"[^=:]*[=:]\s*[A-Za-z_$][\w$.]*\s*", text[it.cstart:it.cend]):
+            return None, f"`{it.key}` is passed a variable, which may set " + "/".join(sorted(drop))
         if drop and it.key in PASSTHROUGH and _sets_nested(text, st, it, drop):
             return None, f"`{it.key or 'an argument'}` sets " + "/".join(sorted(drop)) + " in a nested value"
     edits, changes = [], []
@@ -305,3 +317,82 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None, reject_ke
             if any(ln in ignored_lines for ln in range(a, b + 1)):
                 return None, "the change would touch a line marked `apifix: ignore`"
     return edits, changes
+
+
+# --- code embedded in a string: a notebook cell line, a `curl -d '{...}'` JSON body -------------------------
+SHELL_EXT = {".sh", ".bash", ".zsh", ".yml", ".yaml", ".dockerfile", ".mk"}
+
+
+def plan_embedded(text, st, ext, model_start, codemod, reject_keys=None):
+    """Like plan_call, for a call or object that is itself inside one string literal.
+
+    Handled: a Python line in a notebook cell's JSON source string (.ipynb), and a JSON object in a shell
+    single-quoted string (`curl -d '{"model": ...}'`). The inner text is decoded, planned with the inner
+    language's rules, and the edits are mapped back. Refused unless re-encoding the inner text gives back the
+    literal byte for byte, the inner text's brackets balance, and the edited inner text still parses.
+    Returns (edits, changes) or (None, reason).
+    """
+    from .detect import Structure  # local: detect imports nothing from here, but keep the module graph flat
+    lit = st.string_at(model_start)
+    if not lit:
+        return None, "the model id is not a string literal"
+    a, b = lit
+    raw = text[a:b]
+    if ext == ".ipynb" and raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+        try:
+            inner = json.loads(raw)
+            prefix = json.loads(text[a:model_start] + '"')
+        except ValueError:
+            return None, "the notebook string could not be decoded"
+        ascii_ = raw.isascii()
+
+        def enc(t):
+            return json.dumps(t, ensure_ascii=ascii_)[1:-1]
+        inner_ext, off = ".py", a + 1
+    elif ext in SHELL_EXT and raw.startswith("'") and raw.endswith("'") and len(raw) >= 2 and "'" not in raw[1:-1]:
+        inner, prefix = raw[1:-1], text[a + 1:model_start]
+        if not inner.lstrip().startswith("{"):
+            return None, "the shell string is not a JSON object"
+
+        def enc(t):
+            return t
+        inner_ext, off = ".json", a + 1
+    else:
+        return None, "the model id is inside a string this codemod can't decode"
+    if enc(inner) != raw[1:-1]:
+        return None, "the string does not round-trip exactly; edit it by hand"
+    ist = Structure(inner, inner_ext)
+    if ist.unmatched:
+        return None, "the embedded code continues outside this string"
+    planned, info = plan_call(inner, ist, inner_ext, len(prefix), codemod, None, reject_keys)
+    if planned is None:
+        return None, info
+    # map each inner edit back to an outer one
+    out = []
+    for s, e, new in planned:
+        os_, oe = off + len(enc(inner[:s])), off + len(enc(inner[:e]))
+        if "'" in new and inner_ext == ".json":
+            return None, "the new text would end the shell string"
+        out.append((os_, oe, enc(new)))
+    # check: the mapped edits produce exactly the re-encoded edited inner text, which still parses
+    def apply(t, eds, base=0):
+        res, pos = [], 0
+        for s, e, new in sorted(eds):
+            res += [t[pos:s - base], new]
+            pos = e - base
+        return "".join(res) + t[pos:]
+    new_inner = apply(inner, planned)
+    if apply(raw[1:-1], out, off) != enc(new_inner):
+        return None, "the edit could not be mapped back into the string exactly"
+    if inner_ext == ".json":
+        try:
+            json.loads(new_inner)
+        except ValueError:
+            return None, "the edited JSON would not parse"
+    else:
+        import ast
+        try:
+            ast.parse(new_inner)
+        except SyntaxError:
+            return None, "the edited cell line would not parse"
+    return out, info

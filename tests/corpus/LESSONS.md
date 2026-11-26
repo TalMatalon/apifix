@@ -55,3 +55,22 @@ Known gaps left failing on purpose (all fail safe: REVIEW instead of AUTO-FIX):
 - Independent authors disagree on policy (SQL, model_name aliases, startswith). Choose the option that can't
   break code (REVIEW), record it as `decided: cycle-2`, and list it for Tal.
 - After fixes: holdout 195/200. It is no longer a clean holdout; the next cycle needs a fresh one.
+
+### Cycle 3 (2026-11-26): second blind holdout (250 cases), red team round 2
+
+- **First measurement: 237/250 (94.8%)**, up from 91.5% in cycle 2. Precision 1.000, one missed id.
+- The bugs were all about the string *around* the id, not the text right before it: a JS regex literal, a
+  whole literal passed to `re.compile`, a placeholder on either side, string concatenation, a rename onto an
+  existing key. Lesson: look at the enclosing literal and the container, not only a fixed window of text.
+- A spread (`**opts`) can carry `temperature` from another file. Two blind sets disagreed on whether to
+  rename; the safer side (REVIEW) wins and the older case was flipped with a reason.
+- Fixing for one set broke 11 corpus cases at first (JSX `</` read as a regex, `body.temperature` inside the
+  dropped argument, `${provider}/` prefixes). Lesson: always re-run every set after a heuristic change, and
+  scope a file-level check to text outside the edit.
+- A broad "the file mentions temperature anywhere" check made 31 cases fail (tool schemas, nested metadata):
+  match the *setting* shapes (`x["temperature"] =`, `.update(temperature=`, `extra_body=<variable>`) instead.
+- Red team round 2: 13 findings (1 high: file names as git pathspecs in the PR). Two of its tests asserted a
+  behaviour no fix could give (peter-evans always splits on commas); they were rewritten to assert the
+  invariant (every add-paths entry is exactly a changed file) and that such names are refused.
+- Embedded code (notebook cell strings, `curl -d` JSON) is handled by decode, plan, map back, and an exact
+  round-trip check; anything that doesn't round-trip stays REVIEW. Corpus 1000/1000.

@@ -19,6 +19,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import stat
 import tempfile
 
@@ -84,6 +85,13 @@ def atomic_write(path, text, meta):
         raise
 
 
+UNSAFE_PATHSPEC = re.compile(r"[*?\[\]\\,]|^:|(?:^|/)\s|\s(?:/|$)")
+
+
+def pathspec_safe(rel):
+    return not UNSAFE_PATHSPEC.search(rel)
+
+
 def plan_text(text, items):
     """Apply findings' edits to text. Returns (new_text, applied_findings, problems)."""
     edits, applied, problems = {}, [], []
@@ -117,7 +125,7 @@ def apply_plan(root, findings, dry_run=False, journal=None):
     for rel in sorted(by_file):
         items = by_file[rel]
         path = os.path.join(root, *rel.split("/"))
-        ext = os.path.splitext(rel)[1].lower()
+        ext = discover.lex_ext(rel)
         try:
             st = os.lstat(path)
         except OSError as ex:
@@ -126,10 +134,17 @@ def apply_plan(root, findings, dry_run=False, journal=None):
         if any(ord(c) < 32 or ord(c) == 127 for c in rel):
             result["skipped"].append({"path": rel, "reason": "file name has control characters; fix it by hand"})
             continue
+        if not pathspec_safe(rel):
+            # The changed list feeds the PR's add-paths, which splits on "," and passes git pathspecs:
+            # `*.json` or `a.py,.env` would put other workspace files into the PR.
+            result["skipped"].append({"path": rel, "reason": "file name has characters git or the PR step would "
+                                      "read as a pattern or separator (*?[]\\, comma, edge spaces, leading :); "
+                                      "fix it by hand"})
+            continue
         if not stat.S_ISREG(st.st_mode) or not _within(root, path):
             result["skipped"].append({"path": rel, "reason": "not a regular file inside the repository"})
             continue
-        if not os.access(path, os.W_OK):
+        if not os.access(path, os.W_OK) or not st.st_mode & 0o222:  # os.access is always true for root
             result["skipped"].append({"path": rel, "reason": "file is read-only; nothing was written"})
             continue
         text, meta = discover.read_text(path)
@@ -197,10 +212,22 @@ def undo(root, journal, files=None):
         doc = json.load(f)
     restored, skipped = [], []
     for e in doc.get("files", []):
-        rel = e["file"]
+        rel = e.get("file") if isinstance(e, dict) else None
+        if not isinstance(rel, str):
+            skipped.append({"path": str(rel), "reason": "malformed journal entry"})
+            continue
         if files and rel not in files:
             continue
-        path = os.path.join(root, *rel.split("/"))
+        before = e.get("before")
+        if not (isinstance(before, str) and isinstance(e.get("after_sha"), str) and _sha(before) == e.get("before_sha")):
+            skipped.append({"path": rel, "reason": "journal entry does not match its own hash; not restored"})
+            continue
+        parts = rel.split("/")
+        if (any(p in discover.SKIP_DIRS or p in ("", ".", "..") for p in parts[:-1]) or not discover.wanted(parts[-1])
+                or parts[-1] in ("", ".", "..")):
+            skipped.append({"path": rel, "reason": "not a file apifix would ever change; not restored"})
+            continue
+        path = os.path.join(root, *parts)
         if not (discover.is_regular(path) and _within(root, path)):
             skipped.append({"path": rel, "reason": "not a regular file inside the repository"})
             continue
@@ -208,6 +235,6 @@ def undo(root, journal, files=None):
         if text is None or _sha(text) != e["after_sha"]:
             skipped.append({"path": rel, "reason": "edited since apifix changed it; restore it by hand"})
             continue
-        atomic_write(path, e["before"], meta if isinstance(meta, dict) else {"bom": e.get("bom")})
+        atomic_write(path, before, meta if isinstance(meta, dict) else {"bom": e.get("bom")})
         restored.append(rel)
     return restored, skipped

@@ -24,20 +24,36 @@ from .rules import resolve_chain
 
 REPORT_ONLY_EXT = discover.DOC_EXT | discover.DATA_EXT
 # Signs that a file talks to Azure OpenAI, where the "model" is a deployment name chosen by the user.
-AZURE = re.compile(r"(?i)azure[\w.]*openai|openai[\w./-]*azure|openai\.azure\.com|deployment_?name|"
-                   r"azure_deployment|/openai/deployments/")
-# A setter call (`.temperature(0.2)`, `.topP(...)`) sets a parameter outside the argument list we edit.
-SETTER = re.compile(r"(?i)\.\s*(?:with_?|set_?|use_?)?(?:temperature|top_?p|top_?k)\s*\(")
+AZURE = re.compile(r"(?i)azure[\w.]{0,40}openai|openai[\w./-]{0,40}azure|openai\.azure\.com|deployment_?name|"
+                   r"azure_deployment|/openai/deployments/|azurerm_cognitive|cognitive_?deployment")
+# A setter call (`.temperature(0.2)`, `.topP(...)`) or a property read (`cfg.temperature`) uses a parameter
+# outside the argument list we edit.
+# Also a key set on a request dict after the literal: `params["temperature"] = 0.7`, `.update(temperature=...)`,
+# `.setdefault("top_p", ...)`.
+SETTER = re.compile(r"(?i)\.\s*(?:with_?|set_?|use_?)?(?:temperature|top_?p|top_?k)(?![A-Za-z0-9_])|"
+                    r"\[\s*[\"'](?:temperature|top_?p|top_?k)[\"']\s*\]\s*=(?!=)|"
+                    r"\.\s*(?:update|setdefault|put|set)\s*\(\s*\{?\s*[\"']?(?:temperature|top_?p|top_?k)\b")
 FT_TOKEN = re.compile(r"\bft:[^\s\"'`,;)\]}]+")
 SECRET = re.compile(r"(?:sk-(?:ant-|proj-|live-)?[A-Za-z0-9_\-]{6,}|AKIA[0-9A-Z]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|"
-                    r"xox[abpr]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+                    r"github_pat_[A-Za-z0-9_]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_\-]{20,}|"
+                    r"xox[abeoprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 MODEL_KEY_BEFORE = re.compile(r"""(?i)model[\w\-]*["']?\s*(?:=>|[:=])\s*["'`]?\s*(?:[\w\-]+[/:])?\Z""")
 CODE_SNIPPET_MAX = 160
 # The id is a pattern or prefix (`model.startswith("gpt-5")`, `re.compile(r"^gpt-5$")`, SQL LIKE), not a choice.
 PATTERN_BEFORE = re.compile(r"(?i)(?:\b(?:startswith|endswith|match|fullmatch|search|compile|includes|test|"
                             r"startsWith|endsWith|HasPrefix|HasSuffix|RegExp|Regex|like|ilike|glob|fnmatch)\s*\(?\s*"
                             r"[rbuf]{0,2}[\"'`/]?\^?|\b(?:I?LIKE)\s+['\"]%?)\Z")
-MODEL_NAME_BEFORE = re.compile(r"""(?i)\bmodel_name["']?\s*[:=]\s*["']?\Z""")
+# `model_name: gpt-5` (LiteLLM config, a dict key) is a public alias; `model_name="gpt-5"` (a LangChain kwarg) is
+# the real model and is renamed.
+MODEL_NAME_BEFORE = re.compile(r"""(?i)\bmodel_name["']?\s*:\s*["']?\Z""")
+# The id is a pattern when its whole string literal is the argument of a matching call: re.compile(r"^(gpt-5|o3)$").
+PATTERN_CALL = re.compile(r"(?i)(?:\b|(?<=must))(?:startswith|endswith|match|fullmatch|search|compile|includes|test|"
+                          r"HasPrefix|HasSuffix|RegExp|Regex|glob|fnmatch|sub|findall|finditer)\s*\(\s*\Z")
+# SQL comparison in a query string: WHERE model = 'gpt-5' filters history.
+SQL_CMP = re.compile(r"""(?i)\b(?:where|and|or|on|having)\s+[\w."`]+\s*(?:=|!=|<>|(?:not\s+)?in\s*\()\s*['"]?\Z""")
+ID_CH = re.compile(r"[A-Za-z0-9_\-.@]")
+CONCAT_AFTER = re.compile(r"""\s*(?:\+|\.|\|\||\.\.|~)\s*[rRbBuUfF@$]{0,2}(["'`])""")
+CONCAT_BEFORE = re.compile(r"""(["'`])\s*(?:\+|\.|\|\||\.\.|~)\s*\Z""")
 DOCS_URL = re.compile(r"https?://[^\s\"'`]*/docs?/[^\s\"'`]*\Z")
 
 
@@ -52,10 +68,10 @@ def urgency(days):
 
 
 def snippet(line):
-    s = line.strip()
+    s = SECRET.sub("[redacted]", line.strip())  # before truncating, so a cut-off key is still caught
     if len(s) > CODE_SNIPPET_MAX:
         s = s[:CODE_SNIPPET_MAX - 1] + "…"
-    return SECRET.sub("[redacted]", s)
+    return s
 
 
 class FileCtx:
@@ -110,12 +126,7 @@ def scan(root, rules, before=None, today=None, skipped=None, only=None):
 
 
 def scan_text(rel, text, compiled, rules, by_old, chains, today):
-    ext = os.path.splitext(rel)[1].lower()
-    base = os.path.basename(rel)
-    if base.startswith(".env") and ext not in discover.TEXT_EXT:
-        ext = ".env"
-    elif base.startswith(discover.NAMED_FILES):
-        ext = ".dockerfile"
+    ext = discover.lex_ext(rel)
     lines = text.split("\n")
     ctx = FileCtx(text, ext)
     sha = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
@@ -197,9 +208,16 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
     if rule["kind"] == "model":
         if PATTERN_BEFORE.search(before_txt):
             reasons.append("used as a pattern or prefix (matching, not choosing a model): check what it should match")
-        nxt = line[m.end():m.end() + 2]
-        if nxt[:1] == "{" or nxt in ("${", "#{", "%s", "%("):
-            reasons.append("part of an id built at runtime (a placeholder follows): the result may be another model")
+        nxt = line[m.end():m.end() + 3]
+        if nxt[:1] in "-_" and nxt:
+            nxt = nxt[1:]
+        # `{prefix}gpt-5` is built at runtime; `{provider}/gpt-5` is a provider prefix and is renamed.
+        if nxt[:1] == "{" or nxt[:2] in ("${", "#{", "%s", "%(", "%d") or (context == "string" and before_txt.endswith("}")):
+            reasons.append("part of an id built at runtime (a placeholder is next to it): the result may be another model")
+        if context == "string" and not report_only:
+            reasons += _literal_reasons(ctx, ext, start, start + len(rule["old"]), final, line_start)
+        if SQL_CMP.search(before_txt):
+            reasons.append("SQL: this may filter historical data, where the old id is correct")
         if ext == ".sql":
             reasons.append("SQL: this may filter historical data, where the old id is correct")
         if MODEL_NAME_BEFORE.search(before_txt):
@@ -222,12 +240,17 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
                     ctx.ignored_lines = {i for i, ln in enumerate(lines, 1) if detect.INLINE_IGNORE.search(ln)}
                 planned, info = codemod.plan_call(ctx.text, ctx.st, ext, start, cm, ctx.ignored_lines,
                                                   reject_keys=w["review_if"])
+                if planned is None and context == "string" and lineno not in ctx.ignored_lines and (
+                        ext == ".ipynb" or ext in codemod.SHELL_EXT):
+                    planned2, info2 = codemod.plan_embedded(ctx.text, ctx.st, ext, start, cm, w["review_if"])
+                    if planned2 is not None:
+                        planned, info = planned2, info2
                 if planned is not None:
                     edits += planned
                     changes += info
-                    if cm.get("drop_params") and ctx.search(SETTER):
+                    if cm.get("drop_params") and _setter_outside(ctx, planned):
                         reasons.append("the file sets temperature/top_p/top_k through a method call")
-                elif cm.get("required"):
+                elif cm.get("required") or "spread" in info:
                     reasons.append(info)
                 elif w["review_if"] and ctx.search(w["review_if"]):
                     reasons.append(f"{info}, and this file sets " + "/".join(cm.get("drop_params", [])))
@@ -250,6 +273,47 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
         "review_reason": "; ".join(dict.fromkeys(reasons)),
         "_edits": edits if auto else [],
     }
+
+
+def _setter_outside(ctx, edits):
+    """A setter or property read of a dropped parameter outside the text this fix removes."""
+    if not ctx.search(SETTER):
+        return False
+    if "setter" not in ctx._re_cache:
+        ctx._re_cache["setter"] = [m.start() for m in SETTER.finditer(ctx.text)]
+    return any(not any(s <= p < e for s, e, new in edits if not new) for p in ctx._re_cache["setter"])
+
+
+def _literal_reasons(ctx, ext, s, e, final, line_start):
+    """Reasons that come from the string literal around the id, not just the text right before it."""
+    st, text = ctx.st, ctx.text
+    lit = st.string_at(s)
+    if not lit:
+        return []
+    out = []
+    a, b = lit
+    if ext in detect.JS_EXT and text[a] == "/" and re.search(r"(?:^|[(,=:\[!&|?{};]|\breturn)\s*\Z", text[max(0, a - 20):a]):
+        out.append("inside a regular expression (matching, not choosing a model): check what it should match")
+    before = text[max(line_start, a - 80):a].rstrip("rRbBuUfF@$")
+    if PATTERN_CALL.search(before):
+        out.append("used as a pattern or prefix (matching, not choosing a model): check what it should match")
+    if ext in detect.CODE_EXT:
+        # "gpt-5" + "-mini": the id is joined with another string, so the result is a different id.
+        head, tail = text[a:s], text[e:b]
+        if re.fullmatch(r"[rRbBuUfF@$]{0,2}[\"'`]", head):
+            cb = CONCAT_BEFORE.search(text[max(line_start, a - 40):a])
+            if cb and ID_CH.match(text[a - len(cb.group(0)) - 1:a - len(cb.group(0))] or " "):
+                out.append("joined with another string: the result is a different id")
+        if tail in ('"', "'", "`"):
+            ca = CONCAT_AFTER.match(text, b)
+            if ca and ID_CH.match(text[ca.end():ca.end() + 1] or " "):
+                out.append("joined with another string: the result is a different id")
+    # {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}: renaming the key would create a duplicate key.
+    if final and re.match(r"\s*:(?!:)", text[b:b + 8]):
+        cont = st.container(s)
+        if cont and re.search(r"[\"'`]" + re.escape(final) + r"[\"'`]\s*:", text[cont[0]:cont[1]]):
+            out.append(f"{final} is already a key here: renaming would duplicate it")
+    return out
 
 
 def _in_notebook_output(ctx, pos):

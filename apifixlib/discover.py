@@ -9,6 +9,7 @@ Policy (each skip is reported with a reason, so a partial scan never looks like 
 """
 import fnmatch
 import os
+import re
 import stat
 
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next",
@@ -61,18 +62,53 @@ def load_ignore(root):
         return []
 
 
+def ignore_matcher(patterns):
+    """One compiled regex for all patterns (fnmatch semantics), or None when there are none."""
+    if not patterns:
+        return None
+    return re.compile("|".join(fnmatch.translate(p) for p in patterns))
+
+
 def is_ignored(rel, patterns):
+    """True if rel or any of its parent directories matches a pattern."""
+    rx = patterns if hasattr(patterns, "match") else ignore_matcher(patterns)
+    if rx is None:
+        return False
     parts = rel.split("/")
-    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
-    return any(fnmatch.fnmatch(p, pat) for pat in patterns for p in prefixes)
+    return any(rx.match("/".join(parts[:i])) for i in range(1, len(parts) + 1))
 
 
-NAMED_FILES = ("Dockerfile", "Containerfile")  # also Dockerfile.prod etc.
+def _ignored_here(rel, rx):
+    # The walk never enters an ignored directory, so only the entry's own path needs checking.
+    return rx is not None and rx.match(rel) is not None
+
+
+NAMED_FILES = ("Dockerfile", "Containerfile")
+
+
+def is_dockerfile(name):
+    """Dockerfile, Containerfile, Dockerfile.prod, app.dockerfile. Not Dockerfile.md / DockerfileBuilder.ts:
+    a known extension always wins, so docs and data keep their never-rewrite policy."""
+    if name in NAMED_FILES or name.lower().endswith(".dockerfile"):
+        return True
+    ext = os.path.splitext(name)[1].lower()
+    return name.startswith(tuple(n + "." for n in NAMED_FILES)) and ext not in TEXT_EXT | DOC_EXT | DATA_EXT
+
+
+def lex_ext(rel):
+    """The extension that decides how a file is lexed and checked (scan and apply use the same one)."""
+    base = os.path.basename(rel)
+    ext = os.path.splitext(base)[1].lower()
+    if base.startswith(".env") and ext not in TEXT_EXT:
+        return ".env"
+    if is_dockerfile(base):
+        return ".dockerfile"
+    return ext
 
 
 def wanted(name):
     ext = os.path.splitext(name)[1].lower()
-    return ext in TEXT_EXT or name.startswith(".env") or name.startswith(NAMED_FILES)
+    return ext in TEXT_EXT or name.startswith(".env") or is_dockerfile(name)
 
 
 def iter_files(root, skipped=None):
@@ -81,7 +117,7 @@ def iter_files(root, skipped=None):
     kind "info" (symlinks) does not make the scan incomplete; anything else does.
     """
     skip = skipped.append if skipped is not None else (lambda _: None)
-    patterns = load_ignore(root)
+    patterns = ignore_matcher(load_ignore(root))
     count = 0
     stack = [(root, "", 0)]
     while stack:
@@ -105,7 +141,7 @@ def iter_files(root, skipped=None):
                         skip({"path": rel, "reason": "symlink (never followed)", "kind": "info"})
                     continue
                 if e.is_dir(follow_symlinks=False):
-                    if e.name in SKIP_DIRS or is_ignored(rel, patterns) or (
+                    if e.name in SKIP_DIRS or _ignored_here(rel, patterns) or (
                             e.name in ("Debug", "Release") and rel_d.split("/")[-1] == "bin"):
                         continue
                     if depth + 1 > MAX_DEPTH:
@@ -113,7 +149,7 @@ def iter_files(root, skipped=None):
                         continue
                     subdirs.append((e.path, rel, depth + 1))
                     continue
-                if not wanted(e.name) or is_ignored(rel, patterns):
+                if not wanted(e.name) or _ignored_here(rel, patterns):
                     continue
                 st = e.stat(follow_symlinks=False)
             except OSError as ex:

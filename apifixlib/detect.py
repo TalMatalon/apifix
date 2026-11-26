@@ -7,7 +7,9 @@ import re
 LEFT = r"(?:(?<![A-Za-z0-9_.\-])|(?<=\\[ntr])|(?<=:-))"  # "\ngpt-5" (escape) and "${VAR:-gpt-5}" are boundaries
 # Not allowed after it: id characters, "@" (Vertex "claude-...@20250929") or a "." that continues an id
 # ("gpt-5.1"). A sentence-ending "." is fine.
-RIGHT = r"(?![A-Za-z0-9_\-@]|\.[A-Za-z0-9])"
+# An id followed by `-${x}` / `_{x}` / `-%s` is matched too (it is the start of an id built at runtime); plan.py
+# turns those into REVIEW.
+RIGHT = r"(?:(?![A-Za-z0-9_\-@]|\.[A-Za-z0-9])|(?=[-_](?:\$\{|\{|#\{|%[sd(])))"
 INLINE_IGNORE = re.compile(r"apifix:\s*ignore")
 
 HASH_COMMENT_EXT = {".py", ".pyi", ".rb", ".sh", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
@@ -67,7 +69,8 @@ class Structure:
         hash_c = ext in HASH_COMMENT_EXT
         slash_c = not hash_c and ext not in {".json", ".ipynb", ".md", ".txt"}
         js = ext in JS_EXT
-        stack, i, prev_sig = [], 0, ""
+        stack, i, prev_sig, prev2 = [], 0, "", ""
+        no_regex_until = -1   # a regex-literal scan failed at this line end: no later `/` on the line can close
         while i < n:
             c = text[i]
             if c == "r" and ext == ".rs" and (m := RUST_RAW.match(text, i)) and (i == 0 or not _idch(text[i - 1])):
@@ -111,7 +114,9 @@ class Structure:
                 self.comments.append((i, j))
                 i = j
                 continue
-            if js and c == "/" and (prev_sig == "" or prev_sig in "(,=:[!&|?{};+-*%<>~^"):
+            postfix = prev_sig in "+-" and prev2 == prev_sig  # `n++ / 2` is a division
+            if js and c == "/" and i > no_regex_until and not postfix and (
+                    prev_sig == "" or prev_sig in "(,=:[!&|?{};+-*%<>~^"):
                 j, in_class = i + 1, False
                 while j < n and text[j] != "\n":
                     if text[j] == "\\":
@@ -128,6 +133,7 @@ class Structure:
                     self.strings.append((i, j + 1))
                     i, prev_sig = j + 1, "s"
                     continue
+                no_regex_until = j
             if c in "([{":
                 self.parent[i] = stack[-1] if stack else -1
                 stack.append(i)
@@ -141,7 +147,7 @@ class Structure:
             elif c == "," and stack:
                 self.commas[stack[-1]].append(i)
             if not c.isspace():
-                prev_sig = c
+                prev2, prev_sig = (prev_sig if text[i - 1:i] == prev_sig else ""), c
             i += 1
         self.unmatched += len(stack)
         for o in stack:  # unclosed: treat as running to the end

@@ -2,6 +2,20 @@
 
 ## 0.3.0 (unreleased)
 
+Cycle 3 (blind holdout 237/250 before fixes, 248/250 after; red team round 2):
+- REVIEW instead of a rename when the id is in a regex literal or a whole literal passed to a pattern call,
+  next to a placeholder (`f"{p}gpt-5"`, `` `gpt-5-${x}` ``, now also reported), joined with another string,
+  renamed onto an existing key, compared in SQL inside a code string, or in a Terraform Azure deployment.
+- The sampling-parameter codemod refuses calls with `**kw` / `...spread`, `extra_body=<variable>`, and files
+  that read or set the parameter elsewhere (`cfg.temperature`, `params["temperature"] = ...`).
+- `model_name="..."` keyword arguments (LangChain) are renamed; `model_name:` keys (LiteLLM aliases) stay REVIEW.
+- Codemods now run inside a one-line notebook cell string and a `curl -d '{...}'` JSON body, with an exact
+  round-trip check. Corpus 1000/1000.
+- Security round 2 (13 findings): file names that git or the PR step would read as patterns or separators are
+  refused; `undo` only restores files apifix could have written and checks each entry's own hash; read-only
+  files are detected for root; `fix --diff` is fenced with stop-commands; annotation file names are cleaned;
+  more secret formats redacted; `Dockerfile.md` keeps the docs policy; four quadratic cases made linear.
+
 - Code split into the `apifixlib` package: discover, detect, codemod, plan, apply, report, cli.
   `apifix.py` stays as a no-install launcher.
 - New commands: `fix --dry-run --diff`, `undo` (journal in `.git/`), `rules` (sources, check dates,

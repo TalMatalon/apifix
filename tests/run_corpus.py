@@ -92,7 +92,7 @@ def main():
     a = ap.parse_args()
     # holdout-*.jsonl is measured separately (tests/metrics.py) and never used to tune the tool.
     files = a.files or sorted(p for p in glob.glob(os.path.join(ROOT, "tests", "corpus", "*.jsonl"))
-                              if not os.path.basename(p).startswith("holdout-"))
+                              if not os.path.basename(p).startswith("holdout"))
     cases, errors = load(files)
     if errors:
         print("\n".join(errors))

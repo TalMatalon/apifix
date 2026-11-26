@@ -356,8 +356,6 @@ class CliTest(unittest.TestCase):
             self.assertEqual(self.run_cli("scan", r.root, "--before", "11-12-2026")[0], 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class HoldoutRegressionTest(unittest.TestCase):
@@ -401,3 +399,104 @@ class HoldoutRegressionTest(unittest.TestCase):
     def test_first_argument_on_open_paren_line_keeps_line_break(self):
         _, out = self.fixed("a.py", 'r = c.messages.create(temperature=0,\n    model="claude-sonnet-4-5",\n    max_tokens=10)\n')
         self.assertEqual(out, 'r = c.messages.create(\n    model="claude-sonnet-5-5",\n    max_tokens=10)\n')
+
+
+class Holdout3RegressionTest(unittest.TestCase):
+    """Bugs the cycle-3 blind set found. Each test fails on the code before the cycle-3 fixes."""
+
+    fixed = HoldoutRegressionTest.fixed
+
+    def unchanged_review(self, rel, src, n=None):
+        f, out = self.fixed(rel, src)
+        self.assertTrue(f, src)
+        for x in f[:n]:
+            self.assertFalse(x["auto_fixable"], (src, x["found"]))
+        self.assertEqual(out, src)
+        return f
+
+    def test_js_regex_literal_is_review(self):
+        self.unchanged_review("a.js", 'if (/^gpt-5-mini/.test(m)) {}\n')
+
+    def test_whole_literal_passed_to_pattern_call_is_review(self):
+        self.unchanged_review("a.py", 'LEGACY = re.compile(r"^(gpt-5|o3)(-\\d{4})?$")\n')
+        self.unchanged_review("a.go", 'var re = regexp.MustCompile(`^(gpt-5|o3)$`)\n')
+
+    def test_placeholder_before_id_is_review_but_provider_prefix_renames(self):
+        self.unchanged_review("a.py", 'b = f"{prefix}gpt-5"\n')
+        _, out = self.fixed("a.ts", "const id = `${provider}/gpt-5`;\n")
+        self.assertEqual(out, "const id = `${provider}/gpt-6.1-sol`;\n")
+
+    def test_id_followed_by_dash_placeholder_is_reported_as_review(self):
+        f = self.unchanged_review("a.ts", "const a = `gpt-5-${tier}`;\n")
+        self.assertEqual(f[0]["found"], "gpt-5")
+        self.unchanged_review("a.py", 'a = f"gpt-5-{tier}"\n')
+
+    def test_concatenated_string_is_review(self):
+        self.unchanged_review("a.py", 'a = "gpt-5" + "-mini"\n')
+        self.unchanged_review("a.js", 'const a = "my-" + "gpt-5";\n')
+        _, out = self.fixed("a.py", 'a = "gpt-5" + "\\n"\n')
+        self.assertIn("gpt-6.1-sol", out)
+
+    def test_rename_onto_existing_key_is_review(self):
+        self.unchanged_review("a.py", 'PRICES = {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}\n')
+
+    def test_spread_in_call_blocks_sampling_codemod(self):
+        self.unchanged_review("a.py", 'r = client.messages.create(model="claude-sonnet-4-5", max_tokens=1, **opts)\n')
+
+    def test_sampling_property_read_elsewhere_is_review(self):
+        self.unchanged_review("a.ts", 'const cfg = { model: "claude-opus-4-5", temperature: 0.3 };\ncall(cfg.temperature);\n')
+        # ...but reading it inside the removed argument itself is fine
+        _, out = self.fixed("a.ts", 'await c.messages.create({\n  model: "claude-opus-4-5",\n  temperature: body.temperature,\n  max_tokens: 9,\n});\n')
+        self.assertNotIn("temperature", out)
+
+    def test_sql_comparison_in_code_string_is_review(self):
+        self.unchanged_review("a.py", 'q = "SELECT count(*) FROM runs WHERE model = \'gpt-5-mini\'"\n')
+
+    def test_terraform_azure_deployment_is_review(self):
+        self.unchanged_review("main.tf", 'resource "azurerm_cognitive_deployment" "x" {\n  model {\n    name = "gpt-5"\n  }\n}\n')
+
+    def test_langchain_model_name_kwarg_renames_but_config_key_does_not(self):
+        _, out = self.fixed("a.py", 'llm = ChatOpenAI(model_name="gpt-5-mini")\n')
+        self.assertIn("gpt-6.1-terra", out)
+        self.unchanged_review("a.py", 'ROUTES = [{"model_name": "gpt-5", "litellm_params": {}}]\n')
+
+    def test_jsx_closing_tag_is_not_a_regex(self):
+        _, out = self.fixed("a.tsx", 'const x = <select><option value="o3-pro">P</option><option value="o3">S</option></select>;\n')
+        self.assertIn('value="gpt-6.1-sol">S', out)
+
+
+class EmbeddedCodemodTest(unittest.TestCase):
+    """Codemods inside a string: a notebook cell line, a curl JSON body. Exact or REVIEW, never a guess."""
+
+    fixed = HoldoutRegressionTest.fixed
+
+    def nb(self, line):
+        return json.dumps({"cells": [{"cell_type": "code", "source": [line], "outputs": []}]}, indent=1) + "\n"
+
+    def test_notebook_cell_line_drops_temperature(self):
+        src = self.nb('msg = client.messages.create(model="claude-sonnet-4-5", max_tokens=5, temperature=0.2)')
+        f, out = self.fixed("n.ipynb", src)
+        self.assertTrue(f[0]["auto_fixable"])
+        self.assertEqual(out, self.nb('msg = client.messages.create(model="claude-sonnet-5-5", max_tokens=5)'))
+
+    def test_notebook_call_split_over_cell_lines_is_review(self):
+        src = json.dumps({"cells": [{"cell_type": "code", "source": [
+            'msg = client.messages.create(model="claude-sonnet-4-5",\n', '    temperature=0.2)']}]}) + "\n"
+        f, out = self.fixed("n.ipynb", src)
+        self.assertFalse(f[0]["auto_fixable"])
+        self.assertEqual(out, src)
+
+    def test_curl_json_body_drops_temperature(self):
+        src = "curl -d '{\"model\": \"claude-sonnet-4-5\", \"temperature\": 0.5, \"max_tokens\": 9}' $URL\n"
+        _, out = self.fixed("a.sh", src)
+        self.assertEqual(out, "curl -d '{\"model\": \"claude-sonnet-5-5\", \"max_tokens\": 9}' $URL\n")
+
+    def test_curl_body_that_is_not_json_object_is_review(self):
+        src = "curl -d 'model=claude-sonnet-4-5&temperature=0.5' $URL\n"
+        f, out = self.fixed("a.sh", src)
+        self.assertFalse(f[0]["auto_fixable"])
+        self.assertEqual(out, src)
+
+
+if __name__ == "__main__":
+    unittest.main()
