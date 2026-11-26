@@ -5,6 +5,7 @@ on:
   schedule: [{cron: "0 6 * * 1"}]
   workflow_dispatch:
 permissions: {contents: write, pull-requests: write}
+concurrency: {group: apifix-pr, cancel-in-progress: false}  # one run at a time: no duplicate PRs/issues
 jobs:
   apifix:
     runs-on: ubuntu-latest

@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "${{ matrix.python }}"}
       - run: python3 -m unittest discover -s tests -v
+      - name: Corpus (1000 cases)
+        run: python3 tests/run_corpus.py --min-pass 995
 
   action-self-test:
     runs-on: ubuntu-latest
@@ -30,6 +32,7 @@ jobs:
         env: {N: "${{ steps.apifix.outputs.findings }}", A: "${{ steps.apifix.outputs.auto_fixable }}"}
         run: |
           test "$N" = "2" && test "$A" = "1"
-          python3 apifix.py fix "$RUNNER_TEMP/sample"
+          test "${{ steps.apifix.outputs.complete }}" = "true"
+          python3 -I apifix.py fix "$RUNNER_TEMP/sample"
           grep -q 'model="gpt-6.1-sol"' "$RUNNER_TEMP/sample/app.py"
           grep -q '"o3-pro"' "$RUNNER_TEMP/sample/app.py"

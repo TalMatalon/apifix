@@ -1,9 +1,17 @@
 name: "apifix: fix retiring AI model ids"
 description: "Finds OpenAI and Anthropic models and endpoints that are being retired, and opens a pull request with the safe fixes."
 branding: {icon: "tool", color: "green"}
+# Security model (see SECURITY.md):
+# - apifix's own code and rules come from the action's directory, run with `python3 -I`, so nothing in the
+#   scanned repository (a planted json.py, sitecustomize, rules/ folder) is imported or used.
+# - apifix never runs repository code, installs packages or runs hooks. `scan` never writes.
+# - Repository text (file names, code lines) is escaped before it reaches annotations, logs, the job summary,
+#   the PR body or the issue.
+# - pr and issue modes write to the repo and refuse to run on pull_request / pull_request_target events
+#   (code from a fork must never get a write token). Use schedule, workflow_dispatch or push.
 inputs:
   mode:
-    description: "pr = open a pull request with the safe fixes; issue = keep one issue updated with a countdown of upcoming retirements; check = fail the job if anything will break; report = annotate only, never fail"
+    description: "pr = open a pull request with the safe fixes; issue = keep one issue updated with a countdown of upcoming retirements; check = fail the job if anything will break or the scan was incomplete; report = annotate only, never fail"
     default: "pr"
   before:
     description: "Only shutdowns on or before this date (YYYY-MM-DD). Empty = all known."
@@ -14,6 +22,9 @@ inputs:
   issue-title:
     description: "Title of the countdown issue (mode: issue)."
     default: "apifix: AI models and endpoints retiring in this repo"
+  branch:
+    description: "Branch for the fix pull request (mode: pr)."
+    default: "apifix/retiring-models"
   token:
     description: "Token used to open the pull request (mode: pr) or the issue (mode: issue)."
     default: ${{ github.token }}
@@ -24,6 +35,9 @@ outputs:
   auto_fixable:
     description: "How many of them apifix can fix automatically"
     value: ${{ steps.scan.outputs.auto_fixable }}
+  complete:
+    description: "true when every file that should be scanned was scanned"
+    value: ${{ steps.scan.outputs.complete }}
   pull-request-url:
     description: "URL of the pull request (mode: pr, when one was opened)"
     value: ${{ steps.pr.outputs.pull-request-url }}
@@ -32,10 +46,15 @@ runs:
   steps:
     - name: Validate inputs
       shell: bash
-      env: {MODE: "${{ inputs.mode }}", BEFORE: "${{ inputs.before }}"}
+      env: {MODE: "${{ inputs.mode }}", BEFORE: "${{ inputs.before }}", EVENT: "${{ github.event_name }}"}
       run: |
-        case "$MODE" in pr|issue|check|report) ;; *) echo "::error::apifix: mode must be pr, issue, check or report (got '$MODE')"; exit 1;; esac
+        case "$MODE" in pr|issue|check|report) ;; *) echo "::error::apifix: mode must be pr, issue, check or report"; exit 1;; esac
         if [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "::error::apifix: before must be YYYY-MM-DD"; exit 1; fi
+        if { [ "$MODE" = pr ] || [ "$MODE" = issue ]; } && { [ "$EVENT" = pull_request ] || [ "$EVENT" = pull_request_target ]; }; then
+          echo "::error::apifix: mode '$MODE' writes to the repository and does not run on $EVENT events. Use mode: check for pull requests, and schedule/workflow_dispatch for pr/issue."
+          exit 1
+        fi
+        python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { echo "::error::apifix needs Python 3.10+"; exit 1; }
 
     - name: Scan
       id: scan
@@ -43,39 +62,63 @@ runs:
       env: {APIFIX: "${{ github.action_path }}/apifix.py", SCAN_PATH: "${{ inputs.path }}", BEFORE: "${{ inputs.before }}"}
       run: |
         ARGS=(); [ -n "$BEFORE" ] && ARGS=(--before "$BEFORE")
-        python3 "$APIFIX" scan "$SCAN_PATH" "${ARGS[@]}" --format json > "$RUNNER_TEMP/apifix.json" || true
-        python3 "$APIFIX" scan "$SCAN_PATH" "${ARGS[@]}" --format github | tee "$RUNNER_TEMP/apifix-report.txt" || true
-        python3 - "$RUNNER_TEMP/apifix.json" >> "$GITHUB_OUTPUT" <<'PY'
+        set +e
+        python3 -I "$APIFIX" scan --format json "${ARGS[@]}" -- "$SCAN_PATH" > "$RUNNER_TEMP/apifix.json"
+        RC=$?
+        set -e
+        if [ "$RC" -ne 0 ] && [ "$RC" -ne 1 ] && [ "$RC" -ne 3 ]; then
+          echo "::error::apifix: the scan failed (exit $RC). Nothing was changed."; exit 1
+        fi
+        python3 -I "$APIFIX" scan --format github "${ARGS[@]}" -- "$SCAN_PATH" || true
+        python3 -I - "$RUNNER_TEMP/apifix.json" >> "$GITHUB_OUTPUT" <<'PY'
         import json, sys
-        f = json.load(open(sys.argv[1]))
-        print(f"findings={len(f)}")
-        print(f"auto_fixable={sum(x['auto_fixable'] for x in f)}")
+        d = json.load(open(sys.argv[1]))
+        print(f"findings={d['summary']['findings']}")
+        print(f"auto_fixable={d['summary']['auto_fixable']}")
+        print(f"complete={'true' if d['summary']['complete'] else 'false'}")
         PY
-        { echo "## apifix"; echo; echo '```'; grep -v '^::' "$RUNNER_TEMP/apifix-report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        { echo "## apifix"; echo; python3 -I "$APIFIX" scan --format markdown "${ARGS[@]}" -- "$SCAN_PATH" || true; } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Fix
+      id: fix
       if: inputs.mode == 'pr' && steps.scan.outputs.auto_fixable != '0'
       shell: bash
       env: {APIFIX: "${{ github.action_path }}/apifix.py", SCAN_PATH: "${{ inputs.path }}", BEFORE: "${{ inputs.before }}"}
       run: |
         ARGS=(); [ -n "$BEFORE" ] && ARGS=(--before "$BEFORE")
-        python3 "$APIFIX" fix "$SCAN_PATH" "${ARGS[@]}" > "$RUNNER_TEMP/apifix-fix.txt"
+        python3 -I "$APIFIX" scan --format markdown "${ARGS[@]}" -- "$SCAN_PATH" > "$RUNNER_TEMP/apifix-table.md" || true
+        python3 -I "$APIFIX" fix --changed-list "$RUNNER_TEMP/apifix-changed.txt" "${ARGS[@]}" -- "$SCAN_PATH" \
+          > "$RUNNER_TEMP/apifix-fix.txt" || true
+        # Only the files apifix changed go into the PR, never anything else in the workspace.
+        python3 -I - "$SCAN_PATH" "$RUNNER_TEMP/apifix-changed.txt" > "$RUNNER_TEMP/apifix-paths.txt" <<'PY'
+        import os, sys
+        base = os.path.normpath(sys.argv[1])
+        for line in open(sys.argv[2], encoding="utf-8"):
+            rel = line.rstrip("\n")
+            if rel:
+                print(os.path.normpath(os.path.join(base, rel)).replace(os.sep, "/"))
+        PY
         {
           echo "Automated fix for AI models and endpoints that are being retired."
           echo
-          echo '```'; grep -v '^::' "$RUNNER_TEMP/apifix-report.txt"; echo '```'
+          cat "$RUNNER_TEMP/apifix-table.md"
           echo
-          echo "Items marked AUTO-FIX were changed in this PR. Items marked REVIEW were not changed and need a person."
-          echo "Please run your tests before merging."
+          echo "Rows marked auto-fix were changed in this PR. Rows marked review were not changed and need a person."
+          echo "Run your tests before merging: a model change can change output quality, latency and price."
         } > "$RUNNER_TEMP/apifix-body.md"
+        echo "changed=$(grep -c . "$RUNNER_TEMP/apifix-paths.txt" || true)" >> "$GITHUB_OUTPUT"
+        D="APIFIX_EOF_$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+        { echo "paths<<$D"; cat "$RUNNER_TEMP/apifix-paths.txt"; echo "$D"; } >> "$GITHUB_OUTPUT"
 
     - name: Open pull request
       id: pr
-      if: inputs.mode == 'pr' && steps.scan.outputs.auto_fixable != '0'
+      if: inputs.mode == 'pr' && steps.fix.outputs.changed != '0' && steps.fix.outputs.changed != ''
+      # NOTE: pin to a full commit SHA before release (see RELEASING.md).
       uses: peter-evans/create-pull-request@v7
       with:
         token: ${{ inputs.token }}
-        branch: apifix/retiring-models
+        branch: ${{ inputs.branch }}
+        add-paths: ${{ steps.fix.outputs.paths }}
         title: "Fix AI model ids that are being retired"
         commit-message: "Replace retiring AI model ids (apifix)"
         body-path: ${{ runner.temp }}/apifix-body.md
@@ -88,10 +131,12 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         APIFIX: ${{ github.action_path }}/apifix.py
         SCAN_PATH: ${{ inputs.path }}
+        BEFORE: ${{ inputs.before }}
         TITLE: ${{ inputs.issue-title }}
         N: ${{ steps.scan.outputs.findings }}
       run: |
-        python3 "$APIFIX" scan "$SCAN_PATH" --format markdown > "$RUNNER_TEMP/apifix-issue.md" || true
+        ARGS=(); [ -n "$BEFORE" ] && ARGS=(--before "$BEFORE")
+        python3 -I "$APIFIX" scan --format markdown "${ARGS[@]}" -- "$SCAN_PATH" > "$RUNNER_TEMP/apifix-issue.md" || true
         printf '\n\n<sub>Updated by apifix on %s. This issue closes itself when nothing is left.</sub>\n' "$(date -u +%Y-%m-%d)" >> "$RUNNER_TEMP/apifix-issue.md"
         NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number,title \
               --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
@@ -104,9 +149,10 @@ runs:
         fi
 
     - name: Fail if something will break
-      if: inputs.mode == 'check' && steps.scan.outputs.findings != '0'
+      if: inputs.mode == 'check' && (steps.scan.outputs.findings != '0' || steps.scan.outputs.complete != 'true')
       shell: bash
-      env: {N: "${{ steps.scan.outputs.findings }}"}
+      env: {N: "${{ steps.scan.outputs.findings }}", C: "${{ steps.scan.outputs.complete }}"}
       run: |
-        echo "::error::apifix: $N call sites use AI models or endpoints that are being retired. See the annotations above."
+        if [ "$N" != "0" ]; then echo "::error::apifix: $N call sites use AI models or endpoints that are being retired. See the annotations above."; fi
+        if [ "$C" != "true" ]; then echo "::error::apifix: some files could not be scanned, so this result is incomplete. See the job summary."; fi
         exit 1
