@@ -205,12 +205,103 @@ class FixTest(unittest.TestCase):
             self.assertEqual(len(scan(r)), 1)
             self.assertEqual(fix(r), 0)
 
-    def test_claude_temperature_triggers_review(self):
-        plain = 'client.messages.create(model="claude-sonnet-4-5", max_tokens=100)\n'
-        with Repo({"a.py": plain, "b.py": plain.replace("max_tokens=100", "max_tokens=100, temperature=0.2")}) as r:
+    def test_claude_temperature_is_removed_from_the_call(self):
+        src = 'client.messages.create(model="claude-sonnet-4-5", max_tokens=100, temperature=0.2)\n'
+        with Repo({"a.py": src}) as r:
+            f = scan(r)[0]
+            self.assertTrue(f["auto_fixable"])
+            self.assertEqual(f["changes"], ["removed temperature"])
             fix(r)
-            self.assertIn("claude-sonnet-5-5", r.read("a.py"))
-            self.assertIn("claude-sonnet-4-5", r.read("b.py"))
+            self.assertEqual(r.read("a.py"), 'client.messages.create(model="claude-sonnet-5-5", max_tokens=100)\n')
+
+    def test_claude_multiline_python(self):
+        src = ("resp = client.messages.create(\n"
+               "    model=\"claude-sonnet-4-5-20250929\",\n"
+               "    temperature=0.7,\n"
+               "    top_p=0.9,\n"
+               "    max_tokens=1024,  # keep\n"
+               "    messages=[{\"role\": \"user\", \"content\": \"temperature=1, hi\"}],\n"
+               ")\n")
+        want = ("resp = client.messages.create(\n"
+                "    model=\"claude-sonnet-5-5\",\n"
+                "    max_tokens=1024,  # keep\n"
+                "    messages=[{\"role\": \"user\", \"content\": \"temperature=1, hi\"}],\n"
+                ")\n")
+        with Repo({"a.py": src}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.py"), want)
+
+    def test_claude_typescript_object(self):
+        src = ("const msg = await anthropic.messages.create({\n"
+               "  model: 'claude-opus-4-5',\n"
+               "  max_tokens: 1024,\n"
+               "  temperature: 0,\n"
+               "});\n")
+        want = ("const msg = await anthropic.messages.create({\n"
+                "  model: 'claude-opus-5-5',\n"
+                "  max_tokens: 1024,\n"
+                "});\n")
+        with Repo({"a.ts": src}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.ts"), want)
+
+    def test_claude_last_param_and_json(self):
+        with Repo({"a.js": 'call({ model: "claude-sonnet-4-5", temperature: 0.5 })',
+                   "cfg.json": '{"model": "claude-sonnet-4-5", "top_k": 5, "max_tokens": 10}'}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.js"), 'call({ model: "claude-sonnet-5-5" })')
+            self.assertEqual(r.read("cfg.json"), '{"model": "claude-sonnet-5-5", "max_tokens": 10}')
+
+    def test_claude_constant_with_temperature_elsewhere_needs_review(self):
+        src = 'MODEL = "claude-sonnet-4-5"\nclient.messages.create(model=MODEL, temperature=0.2)\n'
+        with Repo({"a.py": src, "b.py": 'MODEL = "claude-sonnet-4-5"\n'}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.py"), src)
+            self.assertEqual(r.read("b.py"), 'MODEL = "claude-sonnet-5-5"\n')
+            self.assertIn("this file sets", scan(r)[0]["review_reason"])
+
+    def test_o3_pro_gets_reasoning_mode_in_responses_api(self):
+        py = 'r = client.responses.create(model="o3-pro", input="hi")\n'
+        js = ("const r = await client.responses.create({\n"
+              "  model: \"o3-pro-2025-06-10\",\n"
+              "  input: q,\n"
+              "});\n")
+        with Repo({"a.py": py, "b.js": js}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.py"),
+                             'r = client.responses.create(model="gpt-6.1-sol", reasoning={"mode": "pro"}, input="hi")\n')
+            self.assertEqual(r.read("b.js"), ("const r = await client.responses.create({\n"
+                                              "  model: \"gpt-6.1-sol\",\n"
+                                              "  reasoning: { mode: \"pro\" },\n"
+                                              "  input: q,\n"
+                                              "});\n"))
+
+    def test_o3_pro_trailing_comma(self):
+        src = "client.responses.create({\n    model: 'o3-pro',\n});\n"
+        with Repo({"a.ts": src}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.ts"),
+                             "client.responses.create({\n    model: 'gpt-6.1-sol',\n    reasoning: { mode: \"pro\" },\n});\n")
+
+    def test_o3_pro_model_as_last_argument(self):
+        with Repo({"a.py": 'client.responses.create(input=q, model="gpt-5-pro")'}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.py"),
+                             'client.responses.create(input=q, model="gpt-6.1-sol", reasoning={"mode": "pro"})')
+
+    def test_o3_pro_needs_review_outside_responses_api_or_with_reasoning_set(self):
+        cases = {
+            "a.py": 'client.chat.completions.create(model="o3-pro", messages=m)\n',
+            "b.py": 'client.responses.create(model="o3-pro", reasoning={"effort": "high"})\n',
+            "c.py": 'MODEL = "o3-pro"\n',
+        }
+        with Repo(cases) as r:
+            self.assertEqual(fix(r), 0)
+            for name, src in cases.items():
+                self.assertEqual(r.read(name), src)
+            reasons = {f["file"]: f["review_reason"] for f in scan(r)}
+            self.assertIn("responses.create", reasons["a.py"])
+            self.assertIn("already set", reasons["b.py"])
 
     def test_crlf_and_multiple_hits_preserved(self):
         src = 'a = "gpt-5"; b = "gpt-5-mini"\r\nc = "o3"\r\n'

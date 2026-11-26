@@ -52,6 +52,7 @@ def load_rules(path):
                 rules.append({"old": old, "new": new, "shutdown": e["shutdown"], "kind": e["kind"],
                               "note": e.get("note", ""), "review": bool(e.get("review", False)),
                               "review_if": re.compile(e["review_if"]) if e.get("review_if") else None,
+                              "codemod": e.get("codemod"),
                               "provider": data["provider"]})
     meta = {"provider": "/".join(d["provider"] for d in sources),
             "source": "; ".join(d["source"] for d in sources),
@@ -125,6 +126,171 @@ def read_lines(path):
         return None
 
 
+# ---------------------------------------------------------------------------------------------
+# Call-site codemods. A rename alone is not always enough: newer Claude models reject
+# temperature/top_p/top_k, and o3-pro's replacement needs reasoning.mode "pro". When the model id
+# is the value of a `model` argument, we can edit the other arguments of that same call.
+
+HASH_COMMENT_EXT = {".py", ".rb", ".sh", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".ex", ".exs"}
+KEY_RE = re.compile(r"""\s*(?:\*\*)?["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*(=(?!=)|:)""")
+
+
+def structure(text, ext):
+    """Brackets and commas outside strings and comments.
+
+    Returns (pairs, commas): pairs maps an opening bracket offset to its closing offset,
+    commas maps an opening bracket offset to the offsets of its top-level commas.
+    """
+    hash_comments = ext in HASH_COMMENT_EXT
+    pairs, commas, stack = {}, {}, []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            q3 = text[i:i + 3]
+            if ext == ".py" and q3 in ('"""', "'''"):
+                j = text.find(q3, i + 3)
+                i = n if j < 0 else j + 3
+                continue
+            j = i + 1
+            while j < n and text[j] != c:
+                if text[j] == "\\":
+                    j += 1
+                elif text[j] == "\n" and c != "`":
+                    break
+                j += 1
+            i = j + 1
+            continue
+        if (c == "#" and hash_comments) or (c == "/" and text[i:i + 2] == "//" and not hash_comments):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "/" and text[i:i + 2] == "/*" and not hash_comments:
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c in "([{":
+            stack.append(i)
+            commas[i] = []
+        elif c in ")]}":
+            if stack:
+                pairs[stack.pop()] = i
+        elif c == "," and stack:
+            commas[stack[-1]].append(i)
+        i += 1
+    return pairs, commas
+
+
+def call_items(text, pairs, commas, pos):
+    """The argument/property list that directly contains offset pos.
+
+    Returns (open, close, items) where items are [start, end) spans between top-level commas,
+    or None when pos is not inside a ( or { list.
+    """
+    best = None
+    for o, c in pairs.items():
+        if o < pos < c and text[o] in "({" and (best is None or o > best):
+            best = o
+    if best is None:
+        return None
+    close = pairs[best]
+    bounds = [best] + commas.get(best, []) + [close]
+    items = [(bounds[k] + 1, bounds[k + 1]) for k in range(len(bounds) - 1)]
+    return best, close, items
+
+
+def item_key(text, span):
+    m = KEY_RE.match(text, span[0], span[1])
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
+def callee_before(text, open_pos, pairs):
+    """Text of the function being called, e.g. 'client.responses.create'.
+
+    For a JS-style call the list is an object literal inside the call's parentheses.
+    """
+    p = open_pos
+    if text[p] == "{":
+        k = p - 1
+        while k >= 0 and text[k] in " \t\r\n":
+            k -= 1
+        if k < 0 or text[k] != "(":
+            return ""
+        p = k
+    m = re.search(r"([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$", text[max(0, p - 200):p])
+    return re.sub(r"\s+", "", m.group(1)) if m else ""
+
+
+def render_value(value, style):
+    if style == "js":
+        if isinstance(value, dict):
+            return "{ " + ", ".join(f"{k}: {render_value(v, style)}" for k, v in value.items()) + " }"
+        return json.dumps(value)
+    return json.dumps(value)  # Python dict literals and JSON look the same for str/dict values
+
+
+def plan_codemod(text, ext, model_start, codemod, cache):
+    """Edits to the call that contains the model id at model_start.
+
+    Returns (edits, changes) on success, or (None, reason) when the call can't be edited safely.
+    """
+    if "struct" not in cache:
+        cache["struct"] = structure(text, ext)
+    pairs, commas = cache["struct"]
+    found = call_items(text, pairs, commas, model_start)
+    if not found:
+        return None, "the model id is not passed directly as a call argument"
+    open_pos, close_pos, items = found
+    keys = [item_key(text, s) for s in items]
+    model_idx = next((k for k, s in enumerate(items) if s[0] <= model_start < s[1]), None)
+    if model_idx is None or keys[model_idx][0] != "model":
+        return None, "the model id is not passed directly as a `model` argument"
+    sep = keys[model_idx][1]
+    edits, changes = [], []
+
+    need = codemod.get("require_callee")
+    if need:
+        callee = callee_before(text, open_pos, pairs)
+        if not any(callee.endswith(c) for c in need):
+            return None, f"this call ({callee or 'unknown'}) must move to {need[0]}"
+
+    for name, value in (codemod.get("add_params") or {}).items():
+        if any(k == name for k, _ in keys):
+            return None, f"`{name}` is already set: merge {json.dumps(value)} into it by hand"
+        s, e = items[model_idx]
+        quoted = text[s:e].lstrip().startswith(('"', "'"))
+        if sep == "=":
+            new_item = f"{name}={render_value(value, 'py')}"
+        elif quoted:
+            new_item = f'"{name}": {render_value(value, "json")}'
+        else:
+            new_item = f"{name}: {render_value(value, 'js')}"
+        lead = re.match(r"\s*", text[s:e]).group(0)
+        if e < close_pos:  # model item is followed by a comma: copy the next item's spacing
+            nxt = items[model_idx + 1]
+            if "\n" not in lead:
+                lead = re.match(r"\s*", text[nxt[0]:nxt[1]]).group(0) or " "
+            edits.append((e + 1, e + 1, lead + new_item + ","))
+        else:
+            edits.append((e, e, "," + (lead or " ") + new_item if "\n" in lead else ", " + new_item))
+        changes.append(f"added {name}={json.dumps(value)}")
+
+    drop = set(codemod.get("drop_params") or [])
+    for k, ((s, e), (name, _)) in enumerate(zip(items, keys)):
+        if name not in drop:
+            continue
+        if e < close_pos:          # "<ws>temperature=0.2," -> remove item and its trailing comma
+            edits.append((s, e + 1, ""))
+        elif k > 0:                # last item: remove the preceding comma instead
+            prev_end = items[k - 1][1]
+            trail = re.search(r"\s*$", text[s:e]).group(0)
+            edits.append((prev_end, e - len(trail), ""))
+        else:
+            edits.append((s, e, ""))
+        changes.append(f"removed {name}")
+    return edits, changes
+
+
 def scan(root, rules, before=None, today=None):
     today = today or dt.date.today()
     compiled = [(r, pattern_for(r)) for r in rules if before is None or r["shutdown"] <= before]
@@ -133,9 +299,12 @@ def scan(root, rules, before=None, today=None):
         lines = read_lines(path)
         if lines is None:
             continue
-        is_doc = os.path.splitext(path)[1].lower() in DOC_EXT
+        ext = os.path.splitext(path)[1].lower()
+        is_doc = ext in DOC_EXT
         text = "\n".join(lines)
+        offset, cache = 0, {}
         for i, line in enumerate(lines, 1):
+            line_start, offset = offset, offset + len(line) + 1
             if INLINE_IGNORE.search(line):
                 continue
             taken = []  # spans already claimed by a longer id on this line
@@ -144,30 +313,62 @@ def scan(root, rules, before=None, today=None):
                     if any(m.start() < e and s < m.end() for s, e in taken):
                         continue
                     taken.append((m.start(), m.end()))
-                    if rule["kind"] == "model":
-                        final, walked = resolve_chain(rules, rule["old"])
-                    else:
-                        final, walked = rule["new"], [rule]
-                    notes = [w["note"] for w in walked if w["note"]]
-                    fine_tuned = line[max(0, m.start() - 3):m.start()] == "ft:"
-                    if fine_tuned:
-                        notes.insert(0, "Fine-tuned model: it shuts down with its base model; retrain on the replacement.")
-                    needs_review = fine_tuned or any(w["review"] or (w["review_if"] and w["review_if"].search(text))
-                                       for w in walked)
-                    findings.append({
-                        "file": os.path.relpath(path, root).replace(os.sep, "/"), "line": i, "col": m.start() + 1,
-                        "found": rule["old"], "replace_with": final, "shutdown": rule["shutdown"],
-                        "days_left": (dt.date.fromisoformat(rule["shutdown"]) - today).days,
-                        "provider": rule["provider"], "kind": rule["kind"], "note": " ".join(notes),
-                        "code": line.strip()[:160],
-                        "auto_fixable": rule["kind"] == "model" and final is not None and not needs_review
-                                        and not is_doc,
-                    })
+                    findings.append(make_finding(root, path, rules, rule, line, i, m, line_start, text, ext,
+                                                 is_doc, cache, today))
     findings.sort(key=lambda f: (f["shutdown"], f["file"], f["line"], f["col"]))
     return findings
 
 
+def make_finding(root, path, rules, rule, line, lineno, m, line_start, text, ext, is_doc, cache, today):
+    if rule["kind"] == "model":
+        final, walked = resolve_chain(rules, rule["old"])
+    else:
+        final, walked = rule["new"], [rule]
+    notes = [w["note"] for w in walked if w["note"]]
+    start = line_start + m.start()
+    edits, changes, review_reasons = [], [], []
+
+    if line[max(0, m.start() - 3):m.start()] == "ft:":
+        review_reasons.append("fine-tuned model: it shuts down with its base model; retrain on the replacement")
+    if rule["kind"] != "model":
+        review_reasons.append("endpoint change")
+    elif final is None:
+        review_reasons.append("no drop-in replacement")
+    if is_doc:
+        review_reasons.append("documentation")
+    for w in walked:
+        if w["review"]:
+            review_reasons.append("needs a person")
+        cm = w.get("codemod")
+        if cm and not review_reasons:
+            planned, info = plan_codemod(text, ext, start, cm, cache)
+            if planned is not None:
+                edits += planned
+                changes += info
+            elif cm.get("required"):
+                review_reasons.append(info)
+            elif w["review_if"] and w["review_if"].search(text):
+                review_reasons.append(f"{info}, and this file sets " + "/".join(cm.get("drop_params", [])))
+        elif w["review_if"] and w["review_if"].search(text) and not cm:
+            review_reasons.append("file uses parameters the replacement rejects")
+
+    auto = not review_reasons
+    if auto:
+        edits.append((start, start + len(rule["old"]), final))
+    return {
+        "file": os.path.relpath(path, root).replace(os.sep, "/"), "line": lineno, "col": m.start() + 1,
+        "found": rule["old"], "replace_with": final, "shutdown": rule["shutdown"],
+        "days_left": (dt.date.fromisoformat(rule["shutdown"]) - today).days,
+        "provider": rule["provider"], "kind": rule["kind"], "note": " ".join(notes),
+        "code": line.strip()[:160], "auto_fixable": auto,
+        "changes": changes if auto else [],
+        "review_reason": "; ".join(dict.fromkeys(review_reasons)),
+        "_edits": edits if auto else [],
+    }
+
+
 def apply_fixes(root, findings):
+    """Apply every AUTO-FIX finding's edits. Returns the number of call sites changed."""
     by_file = {}
     for f in findings:
         if f["auto_fixable"]:
@@ -176,15 +377,24 @@ def apply_fixes(root, findings):
     for rel, items in by_file.items():
         path = os.path.join(root, rel)
         lines = read_lines(path)
-        # Right-to-left within a line so columns stay valid.
-        for f in sorted(items, key=lambda x: (x["line"], x["col"]), reverse=True):
-            ln = lines[f["line"] - 1]
-            s = f["col"] - 1
-            if ln[s:s + len(f["found"])] == f["found"]:
-                lines[f["line"] - 1] = ln[:s] + f["replace_with"] + ln[s + len(f["found"]):]
-                changed += 1
+        text = "\n".join(lines)
+        edits, done = [], 0
+        for f in items:
+            # The id must still be where the scan saw it.
+            s, e, _ = f["_edits"][-1]
+            if text[s:e] == f["found"]:
+                edits += f["_edits"]
+                done += 1
+        edits = sorted(set(edits), key=lambda x: (x[0], x[1]), reverse=True)
+        last_start = None
+        for s, e, new in edits:
+            if last_start is not None and e > last_start:
+                continue  # overlapping edit: keep the later one
+            text = text[:s] + new + text[e:]
+            last_start = s
         with open(path, "w", encoding="utf-8", newline="") as fh:
-            fh.write("\n".join(lines))
+            fh.write(text)
+        changed += done
     return changed
 
 
@@ -202,6 +412,10 @@ def report(findings, meta, out=None):
         when = f"{f['days_left']}d" if f["days_left"] >= 0 else "ALREADY RETIRED"
         print(f"[{f['shutdown']}, {when}] {f['file']}:{f['line']}  {f['found']} -> {repl}  [{tag}]", file=out)
         print(f"    {f['code']}", file=out)
+        if f.get("changes"):
+            print(f"    also: {', '.join(f['changes'])}", file=out)
+        if f.get("review_reason") and not f["auto_fixable"]:
+            print(f"    why review: {f['review_reason']}", file=out)
         if f["note"]:
             print(f"    note: {f['note']}", file=out)
 
@@ -242,7 +456,7 @@ def main(argv=None):
         return 0
     fmt = "json" if a.json else a.format
     if fmt == "json":
-        json.dump(findings, sys.stdout, indent=2)
+        json.dump([{k: v for k, v in f.items() if not k.startswith("_")} for f in findings], sys.stdout, indent=2)
         print()
     elif fmt == "github":
         github_annotations(findings, a.repo)
