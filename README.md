@@ -66,7 +66,7 @@ Outputs: `findings`, `auto_fixable`, `pull-request-url`. Every finding is also s
 
 ## Use it from the command line
 
-Python 3.9+, no dependencies.
+Python 3.10+, no dependencies.
 
 ```
 python3 apifix.py scan <repo>                     # report; exit code 1 if anything will break
