@@ -1,9 +1,10 @@
 {
   "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
-  "checked": "2026-11-17",
+  "checked": "2026-11-26",
   "provider": "anthropic",
+  "scope": "Anthropic API only. Bedrock and Vertex AI ids (anthropic.claude-..., claude-...@date) follow their own schedules and are not matched.",
   "entries": [
-    {"shutdown": "2026-11-30", "kind": "model", "map": {"claude-sonnet-4-5-20250929": "claude-sonnet-5-5"}, "note": ""},
-    {"shutdown": "2026-11-30", "kind": "model", "map": {"claude-sonnet-4-5": "claude-sonnet-5-5"}, "note": "Alias of the retiring snapshot (not listed by id on the official page): confirm before changing."}
+    {"shutdown": "2026-11-30", "kind": "model", "map": {"claude-sonnet-4-5-20250929": "claude-sonnet-5-5", "claude-sonnet-4-5": "claude-sonnet-5-5"}, "note": "Claude 4.7+ models reject non-default temperature/top_p/top_k: remove them. Guide: https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide#migrating-from-sonnet-45", "review": false, "review_if": "\\b(temperature|top_p|top_k)\\b"},
+    {"shutdown": "2027-01-22", "kind": "model", "map": {"claude-opus-4-5-20251101": "claude-opus-5-5", "claude-opus-4-5": "claude-opus-5-5"}, "note": "Claude 4.7+ models reject non-default temperature/top_p/top_k: remove them. Guide: https://platform.claude.com/docs/en/models/opus-5-5/migration-guide#migrating-from-claude-opus-45", "review": false, "review_if": "\\b(temperature|top_p|top_k)\\b"}
   ]
 }

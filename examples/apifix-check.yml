@@ -1,0 +1,11 @@
+# Copy to .github/workflows/apifix-check.yml to block pull requests that add a retiring model id.
+name: apifix-check
+on: [pull_request]
+permissions: {contents: read}
+jobs:
+  apifix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: TalMatalon/apifix@main
+        with: {mode: check}

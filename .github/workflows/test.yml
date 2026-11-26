@@ -1,0 +1,35 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions: {contents: read}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: {python: ["3.9", "3.12", "3.13"]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - run: python3 -m unittest discover -s tests -v
+
+  action-self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make a sample repo that uses retiring models
+        run: |
+          mkdir -p "$RUNNER_TEMP/sample"
+          printf 'client.responses.create(model="gpt-5", input="hi")\nmodel = "o3-pro"\n' > "$RUNNER_TEMP/sample/app.py"
+      - name: Run the action in report mode
+        id: apifix
+        uses: ./
+        with: {mode: report, path: "${{ runner.temp }}/sample"}
+      - name: Check outputs
+        env: {N: "${{ steps.apifix.outputs.findings }}", A: "${{ steps.apifix.outputs.auto_fixable }}"}
+        run: |
+          test "$N" = "2" && test "$A" = "1"
+          python3 apifix.py fix "$RUNNER_TEMP/sample"
+          grep -q 'model="gpt-6.1-sol"' "$RUNNER_TEMP/sample/app.py"
+          grep -q '"o3-pro"' "$RUNNER_TEMP/sample/app.py"

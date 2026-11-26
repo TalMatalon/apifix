@@ -1,0 +1,248 @@
+"""Run with: python3 -m unittest discover -s tests -v"""
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import apifix  # noqa: E402
+
+RULES_DIR = os.path.join(ROOT, "rules")
+TODAY = dt.date(2026, 11, 26)
+
+
+class Repo:
+    """A throwaway repo on disk: Repo({"a.py": "..."})."""
+
+    def __init__(self, files):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = self.dir.name
+        for rel, content in files.items():
+            path = os.path.join(self.root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
+
+    def read(self, rel):
+        with open(os.path.join(self.root, rel), encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.dir.cleanup()
+
+
+def scan(repo, before=None):
+    _, rules = apifix.load_rules(RULES_DIR)
+    return apifix.scan(repo.root, rules, before, today=TODAY)
+
+
+def fix(repo, before=None):
+    return apifix.apply_fixes(repo.root, scan(repo, before))
+
+
+class RulesDataTest(unittest.TestCase):
+    def setUp(self):
+        self.files = [os.path.join(RULES_DIR, n) for n in sorted(os.listdir(RULES_DIR)) if n.endswith(".json")]
+
+    def test_schema(self):
+        for p in self.files:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            for key in ("provider", "source", "checked", "entries"):
+                self.assertIn(key, data, p)
+            self.assertTrue(data["source"].startswith("https://"), p)
+            dt.date.fromisoformat(data["checked"])
+            for e in data["entries"]:
+                dt.date.fromisoformat(e["shutdown"])
+                self.assertIn(e["kind"], ("model", "endpoint"))
+                self.assertIsInstance(e.get("review", False), bool)
+                self.assertTrue(e["map"])
+                if e.get("review_if"):
+                    re.compile(e["review_if"])
+
+    def test_no_id_listed_twice_with_different_dates(self):
+        _, rules = apifix.load_rules(RULES_DIR)
+        seen = {}
+        for r in rules:
+            if r["old"] in seen:
+                self.assertEqual(seen[r["old"]], (r["shutdown"], r["new"]), r["old"])
+            seen[r["old"]] = (r["shutdown"], r["new"])
+
+    def test_every_chain_ends_on_a_model_that_is_not_retiring(self):
+        _, rules = apifix.load_rules(RULES_DIR)
+        retiring = {r["old"] for r in rules if r["kind"] == "model"}
+        for r in rules:
+            if r["kind"] != "model":
+                continue
+            final, walked = apifix.resolve_chain(rules, r["old"])
+            self.assertLess(len(walked), 10, r["old"])
+            if final is not None:
+                self.assertNotIn(final, retiring, f"{r['old']} -> {final} is itself retiring")
+
+    def test_replacements_retire_later_than_what_they_replace(self):
+        _, rules = apifix.load_rules(RULES_DIR)
+        by_old = {r["old"]: r for r in rules if r["kind"] == "model"}
+        for r in rules:
+            if r["kind"] == "model" and r["new"] in by_old:
+                self.assertGreater(by_old[r["new"]]["shutdown"], r["shutdown"], r["old"])
+
+    def test_dec_11_openai_retirements_are_covered(self):
+        _, rules = apifix.load_rules(RULES_DIR)
+        dec11 = {r["old"]: r["new"] for r in rules if r["shutdown"] == "2026-12-11"}
+        expected = {
+            "gpt-5": "gpt-6.1-sol", "gpt-5-2025-08-07": "gpt-6.1-sol",
+            "gpt-5-mini": "gpt-6.1-terra", "gpt-5-mini-2025-08-07": "gpt-6.1-terra",
+            "gpt-5-nano": "gpt-6-luna", "gpt-5-nano-2025-08-07": "gpt-6-luna",
+            "gpt-5-pro": "gpt-6.1-sol", "gpt-5-pro-2025-10-06": "gpt-6.1-sol",
+            "o3": "gpt-6.1-sol", "o3-2025-04-16": "gpt-6.1-sol",
+            "o3-pro": "gpt-6.1-sol", "o3-pro-2025-06-10": "gpt-6.1-sol",
+        }
+        self.assertEqual(dec11, expected)
+
+
+class MatchingTest(unittest.TestCase):
+    def found(self, code, name="app.py"):
+        with Repo({name: code}) as r:
+            return [f["found"] for f in scan(r)]
+
+    def test_exact_tokens_only(self):
+        self.assertEqual(self.found('m = "gpt-5"'), ["gpt-5"])
+        self.assertEqual(self.found('m = "gpt-5-mini"'), ["gpt-5-mini"])
+        self.assertEqual(self.found('m = "gpt-5-mini-2025-08-07"'), ["gpt-5-mini-2025-08-07"])
+        for safe in ('"gpt-5.2"', '"gpt-5.4-mini"', '"gpt-5-search-api"', '"gpt-6.1-sol"', '"o3-mini"',
+                     '"o30"', '"pro3"', "my_gpt-5", '"claude-sonnet-4-6"', '"claude-sonnet-4-5-v2"'):
+            self.assertEqual(self.found(f"m = {safe}"), [], safe)
+
+    def test_gpt51_is_not_gpt5(self):
+        self.assertEqual(self.found('m = "gpt-5.1"', ), ["gpt-5.1"])  # gpt-5.1 retires in April, not gpt-5
+
+    def test_quote_styles_and_contexts(self):
+        self.assertEqual(self.found("model: gpt-5\n", "cfg.yaml"), ["gpt-5"])
+        self.assertEqual(self.found("OPENAI_MODEL=o3\n", ".env"), ["o3"])
+        self.assertEqual(self.found("const m = `o3-pro`;", "a.ts"), ["o3-pro"])
+        self.assertEqual(self.found('{"model": "gpt-5-nano"}', "c.json"), ["gpt-5-nano"])
+
+    def test_provider_prefix_is_matched(self):
+        self.assertEqual(self.found('completion(model="openai/gpt-5")'), ["gpt-5"])
+
+    def test_bedrock_and_vertex_ids_are_not_matched(self):
+        self.assertEqual(self.found('m = "anthropic.claude-sonnet-4-5-20250929-v1:0"'), [])
+        self.assertEqual(self.found('m = "claude-sonnet-4-5@20250929"'), [])
+
+    def test_sentence_end_dot_still_matches(self):
+        self.assertEqual(self.found("We use gpt-5.\n", "README.md"), ["gpt-5"])
+
+    def test_two_ids_on_one_line(self):
+        self.assertEqual(sorted(self.found('a, b = "gpt-5", "o3"')), ["gpt-5", "o3"])
+
+    def test_endpoint(self):
+        self.assertEqual(self.found('requests.get(BASE + "/v1/prompts/p_123")'), ["/v1/prompts"])
+        self.assertEqual(self.found('requests.get(BASE + "/v1/prompts-other")'), [])
+
+    def test_skips_vendor_dirs_and_binary(self):
+        with Repo({"node_modules/x/a.js": '"gpt-5"', ".git/c": '"gpt-5"', "a.png": '"gpt-5"'}) as r:
+            self.assertEqual(scan(r), [])
+
+    def test_inline_ignore(self):
+        self.assertEqual(self.found('LEGACY = "gpt-5"  # apifix: ignore'), [])
+
+    def test_ignore_file(self):
+        with Repo({".apifixignore": "# old stuff\nlegacy/\n*.snap\n", "legacy/a.py": '"gpt-5"',
+                   "t/x.snap": '"gpt-5"', "app.py": '"gpt-5"'}) as r:
+            self.assertEqual([f["file"] for f in scan(r)], ["app.py"])
+
+    def test_before_filter(self):
+        with Repo({"a.py": 'x = "gpt-5"\ny = "gpt-4o-2024-08-06"\n'}) as r:
+            self.assertEqual([f["found"] for f in scan(r, before="2026-12-11")], ["gpt-5"])
+            self.assertEqual(len(scan(r)), 2)
+
+    def test_days_left(self):
+        with Repo({"a.py": 'x = "gpt-5"'}) as r:
+            self.assertEqual(scan(r)[0]["days_left"], 15)
+
+
+class FixTest(unittest.TestCase):
+    def test_simple_swap(self):
+        with Repo({"a.py": 'client.responses.create(model="gpt-5", input="hi")\n'}) as r:
+            self.assertEqual(fix(r), 1)
+            self.assertEqual(r.read("a.py"), 'client.responses.create(model="gpt-6.1-sol", input="hi")\n')
+            self.assertEqual(scan(r), [])
+
+    def test_chain_is_followed(self):
+        # gpt-4o-mini-transcribe-2025-03-20 -> ...-2025-12-15 (retires Feb 2027) -> gpt-transcribe
+        with Repo({"a.py": 'm = "gpt-4o-mini-transcribe-2025-03-20"'}) as r:
+            fix(r)
+            self.assertEqual(r.read("a.py"), 'm = "gpt-transcribe"')
+
+    def test_review_items_are_not_changed(self):
+        src = 'a = "o3-pro"\nb = "tts-1"\nc = "whisper-1"\nd = "/v1/prompts"\n'
+        with Repo({"a.py": src}) as r:
+            self.assertEqual(fix(r), 0)
+            self.assertEqual(r.read("a.py"), src)
+            self.assertTrue(all(not f["auto_fixable"] for f in scan(r)))
+
+    def test_docs_are_reported_not_rewritten(self):
+        with Repo({"README.md": "Uses gpt-5 today.\n"}) as r:
+            self.assertEqual(len(scan(r)), 1)
+            self.assertEqual(fix(r), 0)
+
+    def test_claude_temperature_triggers_review(self):
+        plain = 'client.messages.create(model="claude-sonnet-4-5", max_tokens=100)\n'
+        with Repo({"a.py": plain, "b.py": plain.replace("max_tokens=100", "max_tokens=100, temperature=0.2")}) as r:
+            fix(r)
+            self.assertIn("claude-sonnet-5-5", r.read("a.py"))
+            self.assertIn("claude-sonnet-4-5", r.read("b.py"))
+
+    def test_crlf_and_multiple_hits_preserved(self):
+        src = 'a = "gpt-5"; b = "gpt-5-mini"\r\nc = "o3"\r\n'
+        with Repo({"a.py": src}) as r:
+            self.assertEqual(fix(r), 3)
+            self.assertEqual(r.read("a.py"), 'a = "gpt-6.1-sol"; b = "gpt-6.1-terra"\r\nc = "gpt-6.1-sol"\r\n')
+
+    def test_fix_is_idempotent(self):
+        with Repo({"a.py": 'm = "gpt-5-nano"'}) as r:
+            fix(r)
+            first = r.read("a.py")
+            self.assertEqual(fix(r), 0)
+            self.assertEqual(r.read("a.py"), first)
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = apifix.main(list(args))
+        return code, out.getvalue()
+
+    def test_exit_codes(self):
+        with Repo({"a.py": 'm = "gpt-5"'}) as r:
+            self.assertEqual(self.run_cli("scan", r.root)[0], 1)
+        with Repo({"a.py": 'm = "gpt-6.1-sol"'}) as r:
+            code, out = self.run_cli("scan", r.root)
+            self.assertEqual(code, 0)
+            self.assertIn("No retiring", out)
+
+    def test_json_and_github_formats(self):
+        with Repo({"src/a.py": 'm = "o3"'}) as r:
+            _, out = self.run_cli("scan", r.root, "--format", "json")
+            self.assertEqual(json.loads(out)[0]["replace_with"], "gpt-6.1-sol")
+            _, out = self.run_cli("scan", r.root, "--format", "github")
+            self.assertTrue(out.startswith("::"))
+            self.assertIn("src/a.py,line=1", out)
+
+    def test_bad_date_rejected(self):
+        with Repo({}) as r, self.assertRaises(ValueError):
+            self.run_cli("scan", r.root, "--before", "11-12-2026")
+
+
+if __name__ == "__main__":
+    unittest.main()

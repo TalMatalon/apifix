@@ -1,0 +1,6 @@
+# apifix's own data and tests mention retiring ids on purpose.
+rules
+tests
+README.md
+apifix.py
+.github
