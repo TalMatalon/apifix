@@ -6,8 +6,9 @@ Cycle 3 (blind holdout 237/250 before fixes, 248/250 after; red team round 2):
 - REVIEW instead of a rename when the id is in a regex literal or a whole literal passed to a pattern call,
   next to a placeholder (`f"{p}gpt-5"`, `` `gpt-5-${x}` ``, now also reported), joined with another string,
   renamed onto an existing key, compared in SQL inside a code string, or in a Terraform Azure deployment.
-- The sampling-parameter codemod refuses calls with `**kw` / `...spread`, `extra_body=<variable>`, and files
-  that read or set the parameter elsewhere (`cfg.temperature`, `params["temperature"] = ...`).
+- The sampling-parameter codemod refuses `extra_body=<variable>` and files that read or set the parameter
+  elsewhere. A `**kw` / `...spread` call is renamed automatically with a note to check it, unless the file
+  sets temperature/top_p/top_k anywhere (then REVIEW) (`cfg.temperature`, `params["temperature"] = ...`).
 - `model_name="..."` keyword arguments (LangChain) are renamed; `model_name:` keys (LiteLLM aliases) stay REVIEW.
 - Codemods now run inside a one-line notebook cell string and a `curl -d '{...}'` JSON body, with an exact
   round-trip check. Corpus 1000/1000.

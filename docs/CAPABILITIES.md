@@ -28,7 +28,8 @@ to check it.
 | Docs (.md, .txt, .rst), snapshots, .jsonl data | REVIEW only (never rewritten) |
 | `model=` / `model:` / `"model":` argument in a call or object | Supported (codemods) |
 | Claude 4.5 → 5.5: remove `temperature` / `top_p` / `top_k` in the same call | Supported |
-| … set through `**kwargs`, `...spread`, `extra_body=<variable>`, `model_kwargs`, setter methods, property reads, `params["temperature"] = …` | REVIEW (fails safe) |
+| `**kwargs` / `...spread` in the call, file never sets temperature/top_p/top_k | Supported: renamed, the PR asks to check the spread |
+| … set through `**kwargs` / `...spread` in a file that sets them, `extra_body=<variable>`, `model_kwargs`, setter methods, property reads, `params["temperature"] = …` | REVIEW (fails safe) |
 | o3-pro / gpt-5-pro → `reasoning.mode: pro` in `responses.create/stream/parse` | Supported (Python, JS/TS, JSON-style, Ruby `parameters:`) |
 | … in chat.completions, or `reasoning` already set, or spread present | REVIEW (fails safe) |
 | Function definitions, TS signatures, destructuring defaults containing `model=` | Never edited (REVIEW) |

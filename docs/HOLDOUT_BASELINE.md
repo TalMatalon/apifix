@@ -66,7 +66,7 @@ Triage of the 13 failures (11 different outputs, 1 missed finding, 1 classificat
 | adv-089 | bug (missed) | `` `gpt-5-${tier}` `` not reported | reported as REVIEW now |
 | adv-091 | bug | `"gpt-5" + "-mini"` renamed: the joined id changes | REVIEW now |
 | adv-092 | bug | dict key renamed onto an existing key (duplicate key) | REVIEW now |
-| adv-044 | bug | `**opts` in the call, file never mentions temperature: renamed | REVIEW now (safer side; cycle-2 holdout-adv-010 disagreed and was flipped) |
+| adv-044 | policy | `**opts` in the call, file never mentions temperature: renamed | Tal decided: automatic rename with a note to check the spread; REVIEW only if the file sets temperature/top_p/top_k |
 | adv-039 | policy | `cfg.temperature` read later; codemod removed the key | REVIEW now (property reads count as setters) |
 | adv-077 | policy | `WHERE model = 'gpt-5-mini'` in a code string renamed | REVIEW now, like `.sql` files |
 | adv-084 | policy | Terraform `azurerm_cognitive_deployment` not seen as Azure | REVIEW now |
@@ -74,5 +74,5 @@ Triage of the 13 failures (11 different outputs, 1 missed finding, 1 classificat
 | adv-090 | disagreement | `${provider}/gpt-5`: case wants REVIEW | kept as rename (a provider prefix, as for literal `openai/gpt-5`) |
 | adv-038 | cosmetic | last JS property dropped, case keeps the trailing comma | accepted: our output is valid |
 
-After the cycle-3 fixes: holdout3 248/250, corpus 1000/1000, cycle-2 holdout 195/200. This set is now tuned
+After the cycle-3 fixes: holdout3 248/250 (247/250 counting adv-044 against its original expectation, which Tal overrode), corpus 1000/1000, cycle-2 holdout 195/200. This set is now tuned
 against too; the next release needs a fresh one.

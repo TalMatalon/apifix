@@ -52,7 +52,7 @@ you disagree with and the behaviour will be changed.
 | cycle-2 | py-179 | client.evals.* calls the read-only /v1/evals API: reported as REVIEW (rules now list evals.create, evals.runs.create) |
 | cycle-3 | adv-073 | a `model_name=` keyword argument (LangChain) is the real model and is renamed; only `model_name:` (LiteLLM config key, public alias) stays REVIEW (holdout3-adv-095 agreed) |
 | cycle-3 | adv-115 | the codemod now runs inside a one-line notebook cell string when the string round-trips exactly and the edited line still parses: AUTO |
-| cycle-3 | holdout-adv-010 | a `**kw` / `...spread` in the call may carry temperature from another file, so the codemod can't prove the call is safe: REVIEW (holdout3-adv-044 disagreed; the safer side wins) |
+| Tal | holdout-adv-010, holdout3-adv-044 | Decided by Tal 2026-11-26: a `**kw` / `...spread` call in a file that never sets temperature/top_p/top_k is renamed automatically, and the PR notes to check what the spread carries; if the file sets them anywhere, REVIEW |
 | cycle-3 | js-121 | an id followed by `-${x}` is reported as REVIEW (built at runtime, may be another retiring id), never edited (holdout3-adv-089 agreed) |
 | cycle-3 | js-130 | an id inside a regex literal or pattern call is matching, not choosing: REVIEW (holdout3-adv-075 and real-088 agreed) |
 | cycle-3 | js-132 | renaming would duplicate an existing key or case label, which changes behavior: REVIEW (holdout3-adv-092 and holdout-real-025 agreed) |

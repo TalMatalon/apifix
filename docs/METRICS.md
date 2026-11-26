@@ -33,9 +33,9 @@ Corpus: 1000 cases written from the spec by separate agents. Expectations were n
 | Detection precision | 0.996 (502 correct, 2 false positives) |
 | Detection recall | 0.996 (2 missed) |
 | AUTO-FIX vs REVIEW agreement | 0.992 |
-| Files changed exactly as expected | 264 of 268 |
+| Files changed exactly as expected | 266 of 270 |
 | **Different from expected** (wrong or disputed fix) | **4** holdout-adv-072 holdout-real-025 holdout3-adv-038 holdout3-adv-090 |
-| Review rate | 35.1% of 504 |
+| Review rate | 34.7% of 504 |
 | holdout-adv.jsonl pass | 98/100 |
 | holdout-real.jsonl pass | 97/100 |
 | holdout3-adv.jsonl pass | 123/125 |
@@ -47,7 +47,7 @@ Synthetic repos: .py/.ts/.yaml/.json/.go files of ~60 lines, 10% with a retiring
 
 | Files | Size MB | Findings | Fixed | Scan s | Fix s | Peak RSS MB |
 |---|---:|---:|---:|---:|---:|---:|
-| 100 | 0.1 | 10 | 10 | 0.051 | 0.033 | 21 |
-| 1000 | 1.0 | 100 | 100 | 0.288 | 0.308 | 21 |
-| 10000 | 10.2 | 1000 | 1000 | 2.64 | 1.976 | 23 |
-| 1 (20,000 codemod calls) | 1.4 | 20000 | 20000 | 2.181 | 1.101 | 260 |
+| 100 | 0.1 | 10 | 10 | 0.035 | 0.028 | 21 |
+| 1000 | 1.0 | 100 | 100 | 0.323 | 0.172 | 21 |
+| 10000 | 10.2 | 1000 | 1000 | 2.367 | 2.5 | 23 |
+| 1 (20,000 codemod calls) | 1.4 | 20000 | 20000 | 2.313 | 1.404 | 260 |

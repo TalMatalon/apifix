@@ -440,8 +440,14 @@ class Holdout3RegressionTest(unittest.TestCase):
     def test_rename_onto_existing_key_is_review(self):
         self.unchanged_review("a.py", 'PRICES = {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}\n')
 
-    def test_spread_in_call_blocks_sampling_codemod(self):
-        self.unchanged_review("a.py", 'r = client.messages.create(model="claude-sonnet-4-5", max_tokens=1, **opts)\n')
+    def test_spread_in_call_renames_with_a_warning_unless_the_file_sets_sampling_params(self):
+        # Policy (Tal): a spread with no temperature/top_p/top_k anywhere in the file is an automatic rename.
+        f, out = self.fixed("a.py", 'r = client.messages.create(model="claude-sonnet-4-5", max_tokens=1, **opts)\n')
+        self.assertTrue(f[0]["auto_fixable"])
+        self.assertIn("claude-sonnet-5-5", out)
+        self.assertTrue(any("**" in c for c in f[0]["changes"]), f[0]["changes"])
+        self.unchanged_review("a.py", 'opts = {"temperature": 0.2}\n'
+                              'r = client.messages.create(model="claude-sonnet-4-5", max_tokens=1, **opts)\n')
 
     def test_sampling_property_read_elsewhere_is_review(self):
         self.unchanged_review("a.ts", 'const cfg = { model: "claude-opus-4-5", temperature: 0.3 };\ncall(cfg.temperature);\n')

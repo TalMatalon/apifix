@@ -250,10 +250,15 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
                     changes += info
                     if cm.get("drop_params") and _setter_outside(ctx, planned):
                         reasons.append("the file sets temperature/top_p/top_k through a method call")
-                elif cm.get("required") or "spread" in info:
+                elif cm.get("required"):
                     reasons.append(info)
                 elif w["review_if"] and ctx.search(w["review_if"]):
                     reasons.append(f"{info}, and this file sets " + "/".join(cm.get("drop_params", [])))
+                elif "spread" in info:
+                    # Policy (Tal, 2026-11-26): `**kwargs` / `...opts` with no sampling parameter anywhere in the
+                    # file is renamed automatically; the PR says to check what the spread carries.
+                    changes.append("check that the `**`/`...` arguments don't pass "
+                                   + "/".join(cm.get("drop_params", [])) + " (the new model rejects them)")
             elif w["review_if"] and ctx.search(w["review_if"]):
                 reasons.append("the file uses parameters the replacement rejects")
 

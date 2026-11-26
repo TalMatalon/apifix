@@ -63,7 +63,7 @@ Known gaps left failing on purpose (all fail safe: REVIEW instead of AUTO-FIX):
   whole literal passed to `re.compile`, a placeholder on either side, string concatenation, a rename onto an
   existing key. Lesson: look at the enclosing literal and the container, not only a fixed window of text.
 - A spread (`**opts`) can carry `temperature` from another file. Two blind sets disagreed on whether to
-  rename; the safer side (REVIEW) wins and the older case was flipped with a reason.
+  rename. Tal decided: automatic rename with a note in the PR, REVIEW only if the file sets the parameter.
 - Fixing for one set broke 11 corpus cases at first (JSX `</` read as a regex, `body.temperature` inside the
   dropped argument, `${provider}/` prefixes). Lesson: always re-run every set after a heuristic change, and
   scope a file-level check to text outside the edit.
