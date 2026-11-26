@@ -11,6 +11,7 @@ Only exact model-id tokens are matched, so "gpt-5" never matches "gpt-5.1" or "g
 import argparse
 import datetime as dt
 import fnmatch
+import html
 import json
 import os
 import re
@@ -435,12 +436,44 @@ def github_annotations(findings, root=".", out=None):
         print(f"::{level} file={path},line={f['line']},col={f['col']},title=apifix::{esc(msg)}", file=out)
 
 
+def md_cell(s):
+    """Text safe to put in a GitHub markdown table cell: no HTML, no table breaks, no @mentions."""
+    return (html.escape(s, quote=True).replace("|", "&#124;").replace("@", "&#64;")
+            .replace("`", "&#96;").replace("\r", "").replace("\n", " ").replace("[", "&#91;").replace("]", "&#93;"))
+
+
+def markdown_report(findings, meta, out=None):
+    """A countdown table for an issue or PR body, nearest shutdown first."""
+    out = out or sys.stdout
+    if not findings:
+        print(f"No retiring AI models or endpoints found. Data checked {meta['checked']}.", file=out)
+        return
+    n_fix = sum(f["auto_fixable"] for f in findings)
+    soonest = min(f["days_left"] for f in findings)
+    print(f"**{len(findings)} call sites will break.** {n_fix} can be fixed automatically, "
+          f"{len(findings) - n_fix} need a person. Nearest shutdown in **{soonest} days**.\n", file=out)
+    print("| Days left | Shutdown | Where | Model | Replace with | Action |", file=out)
+    print("|---:|---|---|---|---|---|", file=out)
+    for f in findings:
+        days = f["days_left"]
+        badge = "🔴" if days <= 14 else ("🟠" if days <= 45 else "🟢")
+        if days < 0:
+            badge, days = "⛔", "retired"
+        action = "auto-fix" if f["auto_fixable"] else "review: " + (f.get("review_reason") or "")
+        if f.get("changes"):
+            action += " (" + ", ".join(f["changes"]) + ")"
+        print(f"| {badge} {days} | {f['shutdown']} | <code>{md_cell(f['file'])}:{f['line']}</code> | "
+              f"<code>{md_cell(f['found'])}</code> | <code>{md_cell(f['replace_with'] or '-')}</code> | "
+              f"{md_cell(action)} |", file=out)
+    print(f"\nData: {md_cell(meta['source'])} (checked {meta['checked']}).", file=out)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["scan", "fix"])
     ap.add_argument("repo")
     ap.add_argument("--before", help="only shutdowns on or before this date (YYYY-MM-DD)")
-    ap.add_argument("--format", choices=["text", "json", "github"], default="text")
+    ap.add_argument("--format", choices=["text", "json", "github", "markdown"], default="text")
     ap.add_argument("--json", action="store_true", help="same as --format json")
     ap.add_argument("--rules", default=os.path.join(HERE, "rules"))
     ap.add_argument("--version", action="version", version=f"apifix {__version__}")
@@ -458,6 +491,8 @@ def main(argv=None):
     if fmt == "json":
         json.dump([{k: v for k, v in f.items() if not k.startswith("_")} for f in findings], sys.stdout, indent=2)
         print()
+    elif fmt == "markdown":
+        markdown_report(findings, meta)
     elif fmt == "github":
         github_annotations(findings, a.repo)
         report(findings, meta)

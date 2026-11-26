@@ -340,6 +340,14 @@ class CliTest(unittest.TestCase):
             self.assertTrue(out.startswith("::"))
             self.assertIn("src/a.py,line=1", out)
 
+    def test_markdown_report_is_escaped(self):
+        with Repo({"a.py": 'm = "gpt-5"  # @octocat | <img src=x> [link](http://e) `x`'}) as r:
+            _, out = self.run_cli("scan", r.root, "--format", "markdown")
+            row = [ln for ln in out.splitlines() if "gpt-5" in ln and ln.startswith("|")][0]
+            self.assertEqual(row.count("|"), 7)
+            for bad in ("@octocat", "<img", "[link]"):
+                self.assertNotIn(bad, out)
+
     def test_bad_date_rejected(self):
         with Repo({}) as r, self.assertRaises(ValueError):
             self.run_cli("scan", r.root, "--before", "11-12-2026")
