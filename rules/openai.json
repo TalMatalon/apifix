@@ -1,8 +1,8 @@
 {
   "source": "https://developers.openai.com/api/docs/deprecations",
-  "checked": "2026-11-17",
+  "checked": "2026-11-26",
   "provider": "openai",
-  "checked_models_endpoint": "2026-11-26",
+  "note": "Fine-tuned models (ft:<base>:...) follow their base model's shutdown date and must be retrained; apifix reports them as REVIEW.",
   "entries": [
     {"shutdown": "2026-11-30", "kind": "endpoint", "map": {"/v1/prompts": null}, "note": "Reusable prompt objects are removed: move prompt content into application code.", "review": true},
     {"shutdown": "2026-12-01", "kind": "model", "map": {"gpt-image-1-mini": "gpt-image-2.6-flare", "gpt-image-1.5-2025-12-16": "gpt-image-2.6-flare", "gpt-image-1.5": "gpt-image-2.6-flare", "chatgpt-image-latest": "gpt-image-2.6-flare"}, "note": "gpt-image-2.6-sunburst is the other official replacement.", "review": false},
@@ -13,6 +13,8 @@
     {"shutdown": "2027-01-06", "kind": "model", "map": {"gpt-4o-mini-tts-2025-03-20": "gpt-realtime-2.1-mini", "gpt-4o-mini-tts-2025-12-15": "gpt-realtime-2.1-mini", "gpt-4o-mini-tts": "gpt-realtime-2.1-mini", "tts-1-hd": "gpt-realtime-2.1-mini", "tts-1": "gpt-realtime-2.1-mini"}, "note": "Different API surface (realtime): review the call site, not just the name.", "review": true},
     {"shutdown": "2027-01-14", "kind": "model", "map": {"gpt-4o-2024-08-06": "gpt-6-luna", "gpt-4o-2024-11-20": "gpt-6-luna", "gpt-4o-mini-2024-07-18": "gpt-6-luna", "gpt-4.1-2025-04-14": "gpt-6-luna", "gpt-4.1-mini-2025-04-14": "gpt-6-luna"}, "note": "", "review": false},
     {"shutdown": "2027-01-20", "kind": "model", "map": {"gpt-realtime-2025-08-28": "gpt-realtime-2.1", "gpt-realtime": "gpt-realtime-2.1", "gpt-4o-realtime": "gpt-realtime-2.1", "gpt-realtime-mini-2025-12-15": "gpt-realtime-2.1-mini", "gpt-realtime-mini": "gpt-realtime-2.1-mini", "gpt-4o-mini-realtime": "gpt-realtime-2.1-mini", "gpt-audio-2025-08-28": "gpt-audio-1.5", "gpt-audio": "gpt-audio-1.5", "gpt-4o-audio": "gpt-audio-1.5", "gpt-audio-mini-2025-12-15": "gpt-audio-1.5", "gpt-audio-mini": "gpt-audio-1.5", "gpt-4o-mini-audio": "gpt-audio-1.5", "gpt-4o-mini-transcribe-2025-03-20": "gpt-4o-mini-transcribe-2025-12-15"}, "note": "", "review": false},
+    {"shutdown": "2026-11-30", "kind": "endpoint", "map": {"/v1/evals": null}, "note": "Evals dashboard, API and graders become read-only: migrate eval workflows to Promptfoo.", "review": true},
+    {"shutdown": "2027-02-01", "kind": "model", "map": {"gpt-5.5-cyber-preview": null}, "note": "No drop-in replacement: OpenAI recommends the most capable cyber model available to your account.", "review": true},
     {"shutdown": "2027-02-10", "kind": "model", "map": {"gpt-image-2-2026-04-21": "gpt-image-2.6-flare", "gpt-image-2": "gpt-image-2.6-flare"}, "note": "gpt-image-2.6-sunburst is the other official replacement.", "review": false},
     {"shutdown": "2027-02-26", "kind": "model", "map": {"gpt-4o-transcribe": "gpt-transcribe", "gpt-4o-mini-transcribe": "gpt-transcribe", "gpt-4o-mini-transcribe-2025-12-15": "gpt-transcribe"}, "note": "gpt-live-transcribe is the other official replacement.", "review": false},
     {"shutdown": "2027-02-26", "kind": "model", "map": {"whisper-1": "gpt-transcribe", "gpt-4o-transcribe-diarize": "gpt-transcribe"}, "note": "Check response_format (srt/vtt/verbose_json) and speaker diarization support before switching. gpt-live-transcribe is the other official replacement.", "review": true},

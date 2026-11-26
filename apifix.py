@@ -149,7 +149,10 @@ def scan(root, rules, before=None, today=None):
                     else:
                         final, walked = rule["new"], [rule]
                     notes = [w["note"] for w in walked if w["note"]]
-                    needs_review = any(w["review"] or (w["review_if"] and w["review_if"].search(text))
+                    fine_tuned = line[max(0, m.start() - 3):m.start()] == "ft:"
+                    if fine_tuned:
+                        notes.insert(0, "Fine-tuned model: it shuts down with its base model; retrain on the replacement.")
+                    needs_review = fine_tuned or any(w["review"] or (w["review_if"] and w["review_if"].search(text))
                                        for w in walked)
                     findings.append({
                         "file": os.path.relpath(path, root).replace(os.sep, "/"), "line": i, "col": m.start() + 1,

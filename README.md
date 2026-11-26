@@ -6,7 +6,7 @@ On **11 December 2026** OpenAI retires the original GPT-5 family and o3. Request
 
 ```
 $ python3 apifix.py scan .
-3 call sites will break (2 AUTO-FIX, 1 REVIEW). Data checked 2026-11-17.
+3 call sites will break (2 AUTO-FIX, 1 REVIEW). Data checked 2026-11-26.
 
 [2026-12-11, 15d] src/agent.py:12  gpt-5 -> gpt-6.1-sol  [AUTO-FIX]
     resp = client.responses.create(model="gpt-5", input=prompt)
@@ -23,6 +23,7 @@ $ python3 apifix.py scan .
 |---|---|---|---|
 | 2026-11-30 | Anthropic | `claude-sonnet-4-5`, `claude-sonnet-4-5-20250929` | `claude-sonnet-5-5` |
 | 2026-11-30 | OpenAI | `/v1/prompts` endpoint | none (move prompts into code) |
+| 2026-11-30 | OpenAI | `/v1/evals` becomes read-only | Promptfoo (review) |
 | 2026-12-01 | OpenAI | `gpt-image-1-mini`, `gpt-image-1.5`, `chatgpt-image-latest` | `gpt-image-2.6-flare` |
 | **2026-12-11** | OpenAI | `gpt-5`, `o3` (+ dated snapshots) | `gpt-6.1-sol` |
 | **2026-12-11** | OpenAI | `gpt-5-mini` | `gpt-6.1-terra` |
@@ -32,6 +33,7 @@ $ python3 apifix.py scan .
 | 2027-01-14 | OpenAI | dated `gpt-4o` / `gpt-4.1` snapshots | `gpt-6-luna` |
 | 2027-01-20 | OpenAI | `gpt-realtime`, `gpt-audio` families | `gpt-realtime-2.1`, `gpt-audio-1.5` |
 | 2027-01-22 | Anthropic | `claude-opus-4-5`, `claude-opus-4-5-20251101` | `claude-opus-5-5` |
+| 2027-02-01 | OpenAI | `gpt-5.5-cyber-preview` | none (review) |
 | 2027-02-10 | OpenAI | `gpt-image-2` | `gpt-image-2.6-flare` |
 | 2027-02-26 | OpenAI | `whisper-1`, `gpt-4o-transcribe` family, `/v1/audio/translations` | `gpt-transcribe` |
 | 2027-04-01 | OpenAI | `gpt-5.1`, `gpt-5.3-codex`, `gpt-5.4-nano` | `gpt-6-sol`, `gpt-6-luna` |
@@ -82,6 +84,7 @@ python3 apifix.py fix  <repo>                     # rewrite the AUTO-FIX items i
 - **AUTO-FIX** is a plain name swap where the provider names a drop-in replacement.
 - **REVIEW** is left alone and needs a person: a different API surface (TTS to realtime), extra parameters (`reasoning.mode: pro`), no replacement (`/v1/prompts`), or any hit in docs (`.md`, `.txt`, `.rst`).
 - **Claude 4.5 to 5.5:** newer Claude models reject non-default `temperature`, `top_p` and `top_k`. If a file sets any of them, the swap becomes REVIEW.
+- **Fine-tuned models** (`ft:gpt-4.1-mini-...:org::id`) shut down with their base model. They are reported as REVIEW, because they have to be retrained, not renamed.
 - **Not matched:** Amazon Bedrock (`anthropic.claude-...`) and Google Vertex AI (`claude-...@20250929`) ids. Those platforms run their own retirement schedules.
 - **Ignore things:** add `apifix: ignore` on a line, or list paths/globs in a `.apifixignore` file at the repo root.
 

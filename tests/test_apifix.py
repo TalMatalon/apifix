@@ -118,6 +118,7 @@ class MatchingTest(unittest.TestCase):
         self.assertEqual(self.found('m = "gpt-5"'), ["gpt-5"])
         self.assertEqual(self.found('m = "gpt-5-mini"'), ["gpt-5-mini"])
         self.assertEqual(self.found('m = "gpt-5-mini-2025-08-07"'), ["gpt-5-mini-2025-08-07"])
+        self.assertEqual(self.found('requests.post(BASE + "/v1/evals")'), ["/v1/evals"])
         for safe in ('"gpt-5.2"', '"gpt-5.4-mini"', '"gpt-5-search-api"', '"gpt-6.1-sol"', '"o3-mini"',
                      '"o30"', '"pro3"', "my_gpt-5", '"claude-sonnet-4-6"', '"claude-sonnet-4-5-v2"'):
             self.assertEqual(self.found(f"m = {safe}"), [], safe)
@@ -189,6 +190,15 @@ class FixTest(unittest.TestCase):
             self.assertEqual(fix(r), 0)
             self.assertEqual(r.read("a.py"), src)
             self.assertTrue(all(not f["auto_fixable"] for f in scan(r)))
+
+    def test_fine_tuned_models_need_review(self):
+        src = 'm = "ft:gpt-4.1-mini-2025-04-14:acme::abc123"\n'
+        with Repo({"a.py": src}) as r:
+            f = scan(r)
+            self.assertEqual([x["found"] for x in f], ["gpt-4.1-mini-2025-04-14"])
+            self.assertFalse(f[0]["auto_fixable"])
+            self.assertEqual(fix(r), 0)
+            self.assertEqual(r.read("a.py"), src)
 
     def test_docs_are_reported_not_rewritten(self):
         with Repo({"README.md": "Uses gpt-5 today.\n"}) as r:
