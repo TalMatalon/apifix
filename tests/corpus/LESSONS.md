@@ -11,3 +11,32 @@ failure patterns, fixes that worked, traps, and policy decisions. Keep entries s
 - A codemod only edits the argument list that directly contains `model`.
 
 ## Cycle log
+
+### Cycle 1 (2026-11-26): 917 -> 995 / 1000, 18 red-team findings fixed
+
+Settled policy (cases updated, marked `"decided": "cycle-1"`, Tal to review):
+- A spread (`**kw`, `...opts`) in the call may carry a parameter we drop or add: REVIEW, never guess.
+- Nested parameters only matter inside pass-through arguments (`extra_body`, `model_kwargs`, `body`,
+  `generation_config`...). A `temperature` in a tool schema, metadata or a callback is not a sampling param.
+- Never override a user setting: `reasoning` already set, or possibly set through `**kw`: REVIEW.
+- Azure (`azure/<name>`, AzureOpenAI, `azure_deployment`, `.openai.azure.com`) names are deployments: REVIEW.
+- Ids in URLs are renamed (`?model=`, `/v1/models/<id>`), except links into `/docs/`: REVIEW.
+- An identifier-shaped id (`o3`) outside a string in code or SQL is a variable/column, not a model.
+- `.jsonl` is data: REVIEW, never rewritten. `.ipynb_checkpoints`, `target`, `obj`, `bin/Debug|Release` skipped.
+- `apifix:ignore` (no space) counts. Lines split on `\n` only.
+- With a hanging indent, an inserted argument goes on its own line aligned with the next argument.
+
+Traps found (and the fix that worked):
+- Raw/triple-quoted strings (Kotlin/Scala/Swift `"""`, Rust `r#"`, Swift `#"`) were read as code: add them
+  to the string scanner, or the identifier rule hides real ids.
+- review_if needs case and camelCase: `TEMPERATURE`, `topP`, `with_temperature`, but not `temperatureUnit`.
+- Prefilter by the literal id text: endpoint patterns that drop the leading `/` need the prefilter to drop it too.
+- Insertions must copy the line ending (CRLF) and spacing of the call (compact vs spaced), not the first item.
+- Dropping an item that shares a line with the previous one must keep the line break.
+- Per-finding slicing (`text[pos:]`, `line[:s]`) and pairwise conflict checks are quadratic: use `re.match(text, pos)`,
+  bounded windows, and bisect over sorted edits.
+- Changing expectations to match the tool is a decision, not a fix: always record why, and flag it for review.
+
+Known gaps left failing on purpose (all fail safe: REVIEW instead of AUTO-FIX):
+- cfg-051, cfg-143, cfg-155: JSON inside a shell/YAML single-quoted string (`curl -d '{...}'`).
+- cfg-107, cfg-108: codemods inside notebook cells (Python inside JSON strings).

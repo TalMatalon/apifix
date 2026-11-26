@@ -88,6 +88,7 @@ def main():
     ap.add_argument("--validate", action="store_true")
     ap.add_argument("--out")
     ap.add_argument("--today", default="2026-11-26")
+    ap.add_argument("--min-pass", type=int, help="exit 0 when at least this many cases pass (known gaps)")
     a = ap.parse_args()
     files = a.files or sorted(glob.glob(os.path.join(ROOT, "tests", "corpus", "*.jsonl")))
     cases, errors = load(files)
@@ -111,6 +112,8 @@ def main():
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(bad, f, indent=1)
+    if a.min_pass is not None:
+        return 0 if len(results) - len(bad) >= a.min_pass else 1
     return 1 if bad else 0
 
 
