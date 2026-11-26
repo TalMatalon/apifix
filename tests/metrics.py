@@ -165,7 +165,7 @@ def main():
              f"{os.cpu_count()} CPUs. Regenerate with `python3 tests/metrics.py`.", "",
              "## Quality (corpus)", "",
              f"Corpus: {q['cases']} cases written from the spec by separate agents. Expectations were not "
-             "taken from apifix output; 29 were changed after analysis and are marked `decided: cycle-1`.", "",
+             "taken from apifix output; 44 were changed after analysis and are marked `decided: cycle-1` or `cycle-2`, for Tal to review.", "",
              "| Metric | Value |", "|---|---|",
              f"| Detection precision | {q['precision']:.3f} ({q['tp']} correct, {q['fp']} false positives) |",
              f"| Detection recall | {q['recall']:.3f} ({q['fn']} missed) |",
@@ -178,8 +178,8 @@ def main():
     lines += [f"| {k} | {v[1]}/{v[0]} |" for k, v in sorted(q["by_src"].items())]
     if h:
         lines += ["", "## Holdout (never used for tuning)", "",
-                  f"{h['cases']} cases written after cycle 1 by agents that did not see the tool's code or output. "
-                  "Measured once, before any fix aimed at them.", "",
+                  f"{h['cases']} cases written after cycle 1 by two agents that did not see the tool's code or output. "
+                  "**First measurement, before any fix: 183/200, 11 files different from expected, 4 of them dangerous** (see HOLDOUT_BASELINE.md). The numbers below are after the cycle-2 fixes, so this set is no longer a clean holdout.", "",
                   "| Metric | Value |", "|---|---|",
                   f"| Detection precision | {h['precision']:.3f} ({h['tp']} correct, {h['fp']} false positives) |",
                   f"| Detection recall | {h['recall']:.3f} ({h['fn']} missed) |",

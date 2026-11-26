@@ -67,9 +67,12 @@ def is_ignored(rel, patterns):
     return any(fnmatch.fnmatch(p, pat) for pat in patterns for p in prefixes)
 
 
+NAMED_FILES = ("Dockerfile", "Containerfile")  # also Dockerfile.prod etc.
+
+
 def wanted(name):
     ext = os.path.splitext(name)[1].lower()
-    return ext in TEXT_EXT or name.startswith(".env")
+    return ext in TEXT_EXT or name.startswith(".env") or name.startswith(NAMED_FILES)
 
 
 def iter_files(root, skipped=None):

@@ -33,6 +33,11 @@ SECRET = re.compile(r"(?:sk-(?:ant-|proj-|live-)?[A-Za-z0-9_\-]{6,}|AKIA[0-9A-Z]
                     r"xox[abpr]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 MODEL_KEY_BEFORE = re.compile(r"""(?i)model[\w\-]*["']?\s*(?:=>|[:=])\s*["'`]?\s*(?:[\w\-]+[/:])?\Z""")
 CODE_SNIPPET_MAX = 160
+# The id is a pattern or prefix (`model.startswith("gpt-5")`, `re.compile(r"^gpt-5$")`, SQL LIKE), not a choice.
+PATTERN_BEFORE = re.compile(r"(?i)(?:\b(?:startswith|endswith|match|fullmatch|search|compile|includes|test|"
+                            r"startsWith|endsWith|HasPrefix|HasSuffix|RegExp|Regex|like|ilike|glob|fnmatch)\s*\(?\s*"
+                            r"[rbuf]{0,2}[\"'`/]?\^?|\b(?:I?LIKE)\s+['\"]%?)\Z")
+MODEL_NAME_BEFORE = re.compile(r"""(?i)\bmodel_name["']?\s*[:=]\s*["']?\Z""")
 DOCS_URL = re.compile(r"https?://[^\s\"'`]*/docs?/[^\s\"'`]*\Z")
 
 
@@ -106,8 +111,11 @@ def scan(root, rules, before=None, today=None, skipped=None, only=None):
 
 def scan_text(rel, text, compiled, rules, by_old, chains, today):
     ext = os.path.splitext(rel)[1].lower()
-    if os.path.basename(rel).startswith(".env") and ext not in discover.TEXT_EXT:
+    base = os.path.basename(rel)
+    if base.startswith(".env") and ext not in discover.TEXT_EXT:
         ext = ".env"
+    elif base.startswith(discover.NAMED_FILES):
+        ext = ".dockerfile"
     lines = text.split("\n")
     ctx = FileCtx(text, ext)
     sha = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
@@ -186,6 +194,18 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
         reasons.append("no drop-in replacement")
     if docs_link:
         reasons.append("link to documentation: the new URL may not exist")
+    if rule["kind"] == "model":
+        if PATTERN_BEFORE.search(before_txt):
+            reasons.append("used as a pattern or prefix (matching, not choosing a model): check what it should match")
+        nxt = line[m.end():m.end() + 2]
+        if nxt[:1] == "{" or nxt in ("${", "#{", "%s", "%("):
+            reasons.append("part of an id built at runtime (a placeholder follows): the result may be another model")
+        if ext == ".sql":
+            reasons.append("SQL: this may filter historical data, where the old id is correct")
+        if MODEL_NAME_BEFORE.search(before_txt):
+            reasons.append("a public alias that clients send (model_name): renaming it breaks callers")
+        if ext == ".ipynb" and _in_notebook_output(ctx, start):
+            reasons.append("inside a notebook output (a record of what ran)")
     if report_only:
         reasons.append("documentation" if context == "doc" else "data file (dataset or log), not rewritten")
     if rule["provider"] == "openai" and (prefix == "azure" or ctx.search(AZURE)):
@@ -200,7 +220,8 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
             if cm:
                 if ctx.ignored_lines is None:
                     ctx.ignored_lines = {i for i, ln in enumerate(lines, 1) if detect.INLINE_IGNORE.search(ln)}
-                planned, info = codemod.plan_call(ctx.text, ctx.st, ext, start, cm, ctx.ignored_lines)
+                planned, info = codemod.plan_call(ctx.text, ctx.st, ext, start, cm, ctx.ignored_lines,
+                                                  reject_keys=w["review_if"])
                 if planned is not None:
                     edits += planned
                     changes += info
@@ -229,6 +250,16 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
         "review_reason": "; ".join(dict.fromkeys(reasons)),
         "_edits": edits if auto else [],
     }
+
+
+def _in_notebook_output(ctx, pos):
+    cont = ctx.st.container(pos)
+    o = cont[0] if cont else -1
+    while o >= 0:
+        if re.search(r'"outputs"\s*:\s*\Z', ctx.text[max(0, o - 30):o]):
+            return True
+        o = ctx.st.parent.get(o, -1)
+    return False
 
 
 def _overlaps(a, b):

@@ -23,6 +23,9 @@ STRING_LIT = re.compile(r"""\s*(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\
 # Arguments whose contents are sent to the API as request fields. A parameter we must drop that is set
 # inside one of these would still reach the API, so the call needs a person. Anything else nested
 # (tool schemas, metadata, callbacks, messages) is not a sampling parameter.
+# Languages where apifix knows how to write an added parameter (`reasoning={"mode": "pro"}`).
+SPACES = re.compile(r"[ \t]*")
+ADD_EXT = JS_EXT | {".py", ".pyi", ".json", ".jsonc", ".rb"}
 PASSTHROUGH = {"extra_body", "model_kwargs", "body", "params", "parameters", "generation_config",
                "generationConfig", "inference_config", "inferenceConfig", "sampling_params", "request",
                "payload", "extraBody", "providerOptions", "additional_kwargs"}
@@ -93,9 +96,11 @@ def callee_before(text, open_pos):
         if not m:
             return ""
         p = p - len(m.group(0))
+    before = text[max(0, p - 300):p]
+    before = re.sub(r"<[^()<>]*(?:<[^()<>]*>[^()<>]*)*>\s*\Z", "", before)  # TS generics: parse<Answer>(
     m = re.search(r"([A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*\(\s*\)\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\Z",
-                  text[max(0, p - 300):p])
-    return re.sub(r"\s+|\(\s*\)", "", m.group(1)) if m else ""
+                  before)
+    return re.sub(r"\s+|\(\s*\)|\?", "", m.group(1)) if m else ""
 
 
 def is_signature(text, open_pos, close_pos):
@@ -152,9 +157,14 @@ def _sets_nested(text, st, it, drop):
     return False
 
 
-def plan_call(text, st, ext, model_start, codemod, ignored_lines=None):
-    """(edits, changes) or (None, reason). Edits are (start, end, new_text)."""
-    if not st.string_at(model_start):
+def plan_call(text, st, ext, model_start, codemod, ignored_lines=None, reject_keys=None):
+    """(edits, changes) or (None, reason). Edits are (start, end, new_text).
+
+    reject_keys: a regex; if another argument's key matches it after the drops (e.g. camelCase `topP` when
+    only `top_p` is dropped), the call is refused, because the new model would still reject it.
+    """
+    lit = st.string_at(model_start)
+    if not lit:
         return None, "the model id is not a string literal"
     cont = st.container(model_start)
     if not cont:
@@ -174,11 +184,21 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None):
     if text[open_pos] == "(" and model.sep == ":" and ext in JS_EXT | {".py"}:
         return None, "unrecognised argument syntax"
     val_start = model.cstart + len(re.match(r"[^=:]*[=:][ \t]*", text[model.cstart:model.cend]).group(0))
-    if not STRING_LIT.match(text[val_start:model.cend]):
+    # The value must be exactly one string literal, optionally followed by a comment.
+    if text[val_start:lit[0]].strip() or not lead_re(ext).fullmatch(text, lit[1], model.cend):
         return None, "the `model` value is an expression, not one string literal"
+    if not STRING_LIT.match(text[lit[0]:lit[1]]):
+        return None, "the `model` value is an expression, not one string literal"
+    val_end = lit[1]
     real = [it for it in items if not it.empty]
     drop = set(codemod.get("drop_params") or [])
     add = codemod.get("add_params") or {}
+    if add and ext not in ADD_EXT:
+        return None, "apifix can't write the new parameter in this language's syntax yet"
+    if reject_keys:
+        left = [it.key for it in real if it.key and it.key not in drop and it is not model and reject_keys.search(it.key)]
+        if left:
+            return None, f"`{left[0]}` is also rejected by the new model; remove it by hand"
     need = codemod.get("require_callee")
     if need:
         callee = callee_before(text, open_pos)
@@ -226,11 +246,17 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None):
             else:
                 edits.append((comma + 1, comma + 1, ("" if compact else " ") + new_item + ","))
         else:
-            if "\n" in text[model.cend:close_pos]:
-                nl = "\r\n" if "\r\n" in text[model.cend:close_pos] else "\n"
-                edits.append((model.cend, model.cend, "," + nl + _indent_of(text, model.cstart) + new_item))
+            if "\n" in text[val_end:close_pos]:
+                nl = "\r\n" if "\r\n" in text[val_end:close_pos] else "\n"
+                line_end = tail_re(ext, False).match(text, val_end).end()
+                if line_end > val_end and text[val_end:line_end].strip():
+                    # `model="x"  # comment`: the comma goes before the comment, the new item on the next line
+                    edits.append((val_end, val_end, ","))
+                    edits.append((line_end, line_end, nl + _indent_of(text, model.cstart) + new_item))
+                else:
+                    edits.append((val_end, val_end, "," + nl + _indent_of(text, model.cstart) + new_item))
             else:
-                edits.append((model.cend, model.cend, ("," if compact else ", ") + new_item))
+                edits.append((val_end, val_end, ("," if compact else ", ") + new_item))
         changes.append(f"added {name}={json.dumps(value)}")
 
     # --- drop parameters ------------------------------------------------------------------------
@@ -247,7 +273,11 @@ def plan_call(text, st, ext, model_start, codemod, ignored_lines=None):
             last_real = all(items[x].empty for x in range(j + 1, len(items)))
             trailing_comma = last_real and j + 1 < len(items)
             if not last_real:
-                if k > 0 and "\n" not in text[items[k - 1].end:items[k].cstart]:
+                if k == 0 and "\n" not in text[items[0].start:items[0].cstart]:
+                    # first item on the open-paren line: remove "temperature=0," and spaces, keep the line break
+                    s = items[0].cstart
+                    e = SPACES.match(text, items[j].end + 1).end()
+                elif k > 0 and "\n" not in text[items[k - 1].end:items[k].cstart]:
                     # shares a line with the previous item: remove "< temperature=0.7,>" and keep what follows
                     s = items[k - 1].end + 1
                     e = items[j].end + 1

@@ -40,3 +40,18 @@ Traps found (and the fix that worked):
 Known gaps left failing on purpose (all fail safe: REVIEW instead of AUTO-FIX):
 - cfg-051, cfg-143, cfg-155: JSON inside a shell/YAML single-quoted string (`curl -d '{...}'`).
 - cfg-107, cfg-108: codemods inside notebook cells (Python inside JSON strings).
+
+### Cycle 2 (2026-11-26): independent holdout, 200 cases
+
+- Holdout written by two agents that never saw the code or the corpus. **First measurement: 183/200 (91.5%)**
+  against 99.5% on the tuned corpus, so the tuned corpus overstates accuracy. Report the holdout number.
+- It found 4 dangerous fixes the tuned corpus missed: camelCase `topP` left in a fixed call (API 400),
+  Python syntax written into Kotlin, `f"gpt-5{suffix}"` renamed to a non-existent id, a regex rewritten.
+  Plus 3 formatting bugs (TS generics callee, optional chaining, comment placement, first-item drop).
+  All fixed, each with a test in `HoldoutRegressionTest` that fails on the old code.
+- Lesson: an "AUTO-FIX" must also check what is LEFT in the call, not only what was removed.
+- Lesson: insert syntax only in languages we can write (ADD_EXT). Removing an argument is syntax-neutral,
+  adding one is not.
+- Independent authors disagree on policy (SQL, model_name aliases, startswith). Choose the option that can't
+  break code (REVIEW), record it as `decided: cycle-2`, and list it for Tal.
+- After fixes: holdout 195/200. It is no longer a clean holdout; the next cycle needs a fresh one.

@@ -40,12 +40,19 @@ codemods). "Today" for the corpus is 2026-11-26. Every retiring id is reported, 
   or a file that uses AzureOpenAI / azure_deployment / deployment_name / .openai.azure.com), and ids in links
   to documentation (`https://.../docs/...`). Other URLs (`?model=gpt-realtime`, `/v1/models/gpt-5`) are renamed.
 - Two fixes whose edits overlap: the first wins, the other is REVIEW.
+- Also REVIEW: an id used as a pattern or prefix (`startswith("gpt-5")`, `re.compile(r"^gpt-5$")`, SQL `LIKE`),
+  an id glued to a placeholder (`f"gpt-5{suffix}"`, `${x}`), any id in a .sql file (may be historical data),
+  a LiteLLM `model_name` (a public alias), an id inside a notebook cell output, gateway spellings
+  (`claude-sonnet-4.5`), and SDK calls to retiring endpoints (`client.evals.create`).
+- Dockerfile / Containerfile are scanned (hash comments).
 
 ## Codemods (changes beyond the name)
 Applied only when the id is the value of a `model` argument/property of a call or object literal:
 Python `model="..."`, JS/TS `model: "..."`, JSON/dict `"model": "..."`.
 
-Never applied (and the finding falls back as below) when: the `model` value is not one string literal, the
+Never applied (and the finding falls back as below) when another argument the new model also rejects is left
+(camelCase `topP`/`topK` when only `top_p`/`top_k` are dropped), when a parameter must be added in a language
+other than Python, JS/TS, JSON or Ruby, or when: the `model` value is not one string literal, the
 list is a function definition / signature / destructuring default, or the call has a spread (`**kw`, `...x`).
 
 1. Claude 4.5 -> 5.5 (`claude-sonnet-4-5*`, `claude-opus-4-5*`): remove `temperature`, `top_p`, `top_k` from

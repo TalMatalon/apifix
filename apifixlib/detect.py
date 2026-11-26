@@ -11,7 +11,7 @@ RIGHT = r"(?![A-Za-z0-9_\-@]|\.[A-Za-z0-9])"
 INLINE_IGNORE = re.compile(r"apifix:\s*ignore")
 
 HASH_COMMENT_EXT = {".py", ".pyi", ".rb", ".sh", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
-                    ".ex", ".exs", ".properties", ".tf", ".tfvars", ".hcl"}
+                    ".ex", ".exs", ".properties", ".tf", ".tfvars", ".hcl", ".dockerfile"}
 JS_EXT = {".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
 # Languages where an unquoted id in code is an identifier (a variable named `o3`), not a model id.
 CODE_EXT = JS_EXT | {".py", ".pyi", ".go", ".rb", ".java", ".kt", ".kts", ".scala", ".cs", ".php", ".rs",

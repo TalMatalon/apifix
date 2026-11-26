@@ -358,3 +358,46 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HoldoutRegressionTest(unittest.TestCase):
+    """Bugs the independent holdout set found (cycle 2). Each one changed code wrongly before the fix."""
+
+    def fixed(self, rel, src):
+        with Repo({rel: src}) as r:
+            findings = scan(r)
+            apifix.apply_fixes(r.root, findings)
+            return findings, r.read(rel)
+
+    def test_camelcase_topp_left_in_call_is_review(self):
+        f, out = self.fixed("a.ts", 'await c.messages.create({ model: "claude-opus-4-5", topP: 0.9, max_tokens: 5 });\n')
+        self.assertFalse(f[0]["auto_fixable"])
+        self.assertIn("claude-opus-4-5", out)
+
+    def test_no_python_syntax_added_to_kotlin(self):
+        f, out = self.fixed("A.kt", 'val r = client.responses().create(model = "o3-pro", input = q)\n')
+        self.assertFalse(f[0]["auto_fixable"])
+        self.assertNotIn("reasoning", out)
+
+    def test_id_glued_to_placeholder_is_review(self):
+        f, out = self.fixed("a.py", 'model = f"gpt-5{suffix}"\n')
+        self.assertFalse(f[0]["auto_fixable"])
+
+    def test_id_in_regex_or_prefix_check_is_review(self):
+        for src in ('IS = re.compile(r"^gpt-5(-mini)?$")\n', 'if m.startswith("gpt-5"):\n    pass\n'):
+            f, out = self.fixed("a.py", src)
+            self.assertFalse(f[0]["auto_fixable"], src)
+            self.assertEqual(out, src)
+
+    def test_ts_generic_and_optional_chaining_callee(self):
+        _, out = self.fixed("a.ts", 'const r = await client?.responses.parse<Answer>({ model: "o3-pro", input: q });\n')
+        self.assertIn('model: "gpt-6.1-sol", reasoning: { mode: "pro" }, input: q', out)
+
+    def test_trailing_comment_on_last_model_argument_stays_on_its_line(self):
+        _, out = self.fixed("a.py", 'r = client.responses.create(\n    input=q,\n    model="o3-pro"  # last\n)\n')
+        self.assertEqual(out, 'r = client.responses.create(\n    input=q,\n    model="gpt-6.1-sol",  # last\n'
+                              '    reasoning={"mode": "pro"}\n)\n')
+
+    def test_first_argument_on_open_paren_line_keeps_line_break(self):
+        _, out = self.fixed("a.py", 'r = c.messages.create(temperature=0,\n    model="claude-sonnet-4-5",\n    max_tokens=10)\n')
+        self.assertEqual(out, 'r = c.messages.create(\n    model="claude-sonnet-5-5",\n    max_tokens=10)\n')
