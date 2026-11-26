@@ -89,15 +89,17 @@ def scan(root, rules, before=None, today=None, skipped=None, only=None):
     by_old = {r["old"]: r for r in rules if r["kind"] == "model"}
     chains = {}
     findings = []
-    for path, rel in discover.iter_files(root, skipped):
+    local_skipped = []
+    for path, rel in discover.iter_files(root, local_skipped):
         if only is not None and rel not in only:
             continue
         text, meta = discover.read_text(path)
         if text is None:
-            if skipped is not None:
-                skipped.append({"path": rel, "reason": meta})
+            local_skipped.append({"path": rel, "reason": meta})
             continue
         findings.extend(scan_text(rel, text, compiled, rules, by_old, chains, today))
+    if skipped is not None:
+        skipped.extend(s for s in local_skipped if only is None or s["path"] in only)
     findings.sort(key=lambda f: (f["shutdown"], f["file"], f["line"], f["col"]))
     return findings
 
@@ -190,7 +192,7 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
         reasons.append("Azure OpenAI: this may be a deployment name; change the deployment in Azure first")
     for w in walked:
         if w["review"]:
-            reasons.append("needs a person: " + (w["note"].split(". ")[0] if w["note"] else "see the provider guide"))
+            reasons.append("the provider says this change needs a person (see note)")
 
     if not reasons and rule["kind"] == "model":
         for w in walked:

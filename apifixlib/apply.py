@@ -95,13 +95,15 @@ def plan_text(text, items):
         for ed in f["_edits"]:
             edits[(ed[0], ed[1], ed[2])] = True
         applied.append(f)
-    out, last = text, None
-    for s, e, new in sorted(edits, key=lambda x: (x[0], x[1]), reverse=True):
-        if last is not None and e > last:
+    pieces, pos = [], 0
+    for s, e, new in sorted(edits, key=lambda x: (x[0], x[1])):
+        if s < pos:
             continue  # overlapping edit (resolve_conflicts normally prevents this)
-        out = out[:s] + new + out[e:]
-        last = s
-    return out, applied, problems
+        pieces.append(text[pos:s])
+        pieces.append(new)
+        pos = e
+    pieces.append(text[pos:])
+    return "".join(pieces), applied, problems
 
 
 def apply_plan(root, findings, dry_run=False, journal=None):
@@ -126,6 +128,9 @@ def apply_plan(root, findings, dry_run=False, journal=None):
             continue
         if not stat.S_ISREG(st.st_mode) or not _within(root, path):
             result["skipped"].append({"path": rel, "reason": "not a regular file inside the repository"})
+            continue
+        if not os.access(path, os.W_OK):
+            result["skipped"].append({"path": rel, "reason": "file is read-only; nothing was written"})
             continue
         text, meta = discover.read_text(path)
         if text is None:

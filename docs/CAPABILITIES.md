@@ -1,0 +1,77 @@
+# What apifix can and can't do (v0.3.0)
+
+**Supported** means it works and a test proves it. **Limited** means it works in the common case and
+fails safe (REVIEW, no edit) otherwise. **Unsupported** means apifix does nothing with it, so a person has
+to check it.
+
+## Providers and platforms
+
+| Provider / platform | Detect | Fix | Notes |
+|---|---|---|---|
+| OpenAI API (models, endpoints) | Supported | Supported | Official deprecations page, checked 2026-11-26 |
+| Anthropic API | Supported | Supported | Official deprecations page, checked 2026-11-26 |
+| Provider-prefixed ids (LiteLLM `openai/gpt-5`, OpenRouter `openrouter/openai/o3`, `openai:gpt-5`) | Supported | Supported | Renamed in place |
+| Azure OpenAI | Limited | REVIEW only | Ids there are usually deployment names: flagged, never renamed |
+| Amazon Bedrock (`anthropic.claude-...`) | Unsupported | Unsupported | Bedrock has its own schedule. Needs the official AWS page (network access not enabled yet) |
+| Google Vertex AI (`claude-...@date`), Gemini | Unsupported | Unsupported | Same; needs Google's official pages |
+| Fine-tuned models (`ft:<base>:...`) | Supported | REVIEW only | They have to be retrained, not renamed |
+
+## Code patterns
+
+| Pattern | Status |
+|---|---|
+| Model id in a string anywhere in code or config (exact token) | Supported |
+| Look-alikes (`gpt-5.1`, `gpt-5-mini`, `my-gpt-5`, `gpt-5o`) not matched | Supported |
+| Ids in Python, JS/TS, Go, Ruby, Java, Kotlin, Scala, C#, PHP, Rust, Swift, Dart, Elixir, shell, SQL | Supported (rename) |
+| Raw / triple-quoted strings (Python, Kotlin, Scala, Swift `#"…"#`, Rust `r#"…"#`) | Supported |
+| YAML, JSON, TOML, .env, .properties, Terraform, Helm, docker-compose, notebooks | Supported (rename) |
+| Docs (.md, .txt, .rst), snapshots, .jsonl data | REVIEW only (never rewritten) |
+| `model=` / `model:` / `"model":` argument in a call or object | Supported (codemods) |
+| Claude 4.5 → 5.5: remove `temperature` / `top_p` / `top_k` in the same call | Supported |
+| … set through `**kwargs`, `...spread`, `extra_body`, `model_kwargs`, setter methods | REVIEW (fails safe) |
+| o3-pro / gpt-5-pro → `reasoning.mode: pro` in `responses.create/stream/parse` | Supported (Python, JS/TS, JSON-style, Ruby `parameters:`) |
+| … in chat.completions, or `reasoning` already set, or spread present | REVIEW (fails safe) |
+| Function definitions, TS signatures, destructuring defaults containing `model=` | Never edited (REVIEW) |
+| Codemods inside notebook cells or JSON inside shell strings (`curl -d '{…}'`) | Limited: REVIEW |
+| Ids built at runtime (`f"gpt-{v}"`, env vars, config services) | Unsupported: not reported |
+| Wrapper functions and aliases (`ask(model=...)` where ask wraps the SDK) | Rename only; codemods need the SDK call itself |
+| Endpoints (`/v1/prompts`, `/v1/evals`, `/v1/audio/translations`, `audio.translations`) | Detect, REVIEW |
+
+## Change lifecycle
+
+| Step | Status |
+|---|---|
+| `scan` never writes | Supported (tested) |
+| `fix --dry-run --diff` | Supported |
+| Hash check before write; refuse if the file changed since the scan | Supported (tested, mutation-checked) |
+| Syntax check: Python (ast), JSON; bracket balance for other files | Supported (tested, mutation-checked) |
+| Atomic per-file write; permissions, BOM, CRLF kept | Supported (tested) |
+| Partial failure: other files still written, failures listed | Supported (demo) |
+| `undo` of the last run, only for files not edited since | Supported (tested) |
+| Idempotent and deterministic | Supported (tested) |
+| Full AST parsers for JS/TS, Go, Java… | Unsupported: a bracket/string scanner is used instead (see risks) |
+
+## GitHub Action
+
+| Feature | Status |
+|---|---|
+| `pr` mode: one PR with only the files apifix changed | Supported (not yet run end-to-end on a real repo) |
+| `check` mode: fail on findings or on an incomplete scan | Supported |
+| `issue` mode: one countdown issue, closes itself | Supported (not yet run end-to-end) |
+| `report` mode: annotations and a job summary | Supported (CI self-test) |
+| Write modes refused on `pull_request` / `pull_request_target` | Supported |
+| Actions pinned to commit SHAs | Not yet (tag `@v7`); release blocker |
+| Managed section in an issue that keeps user text | Unsupported (the issue body is replaced) |
+
+## Product features
+
+| Feature | Status |
+|---|---|
+| Retirement calendar (table in README / issue) | Supported |
+| Versioned JSON with rules version, findings, skipped files | Supported |
+| Severity (urgency by days left), confidence (proven / inferred), usage (argument / assignment / url / mention) | Supported |
+| Diff-scoped scan (`--only-files`) | Supported |
+| Rules staleness check (`apifix rules`) | Supported |
+| Baseline file, org policy file, ignore with reason and expiry, approved / forbidden replacements | Unsupported (planned) |
+| Wrapper / deployment mapping config | Unsupported (planned) |
+| Rules update proposals with approval | Unsupported (manual edit + test today) |

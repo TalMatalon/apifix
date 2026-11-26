@@ -90,7 +90,9 @@ def main():
     ap.add_argument("--today", default="2026-11-26")
     ap.add_argument("--min-pass", type=int, help="exit 0 when at least this many cases pass (known gaps)")
     a = ap.parse_args()
-    files = a.files or sorted(glob.glob(os.path.join(ROOT, "tests", "corpus", "*.jsonl")))
+    # holdout-*.jsonl is measured separately (tests/metrics.py) and never used to tune the tool.
+    files = a.files or sorted(p for p in glob.glob(os.path.join(ROOT, "tests", "corpus", "*.jsonl"))
+                              if not os.path.basename(p).startswith("holdout-"))
     cases, errors = load(files)
     if errors:
         print("\n".join(errors))
