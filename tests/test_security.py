@@ -171,7 +171,13 @@ class FilesystemTest(unittest.TestCase):
                 os.mkdir(p)
             with open(os.path.join(p, "x.py"), "w") as f:
                 f.write('m = "gpt-5"\n')
-            self.assertEqual(len(scan(repo)), 1)
+            try:
+                self.assertEqual(len(scan(repo)), 1)
+            finally:  # shutil.rmtree is recursive before Python 3.13: remove the tree bottom-up
+                os.remove(os.path.join(p, "x.py"))
+                while p != repo.root:
+                    os.rmdir(p)
+                    p = os.path.dirname(p)
 
     def test_safe_directory_symlinks_and_loops_are_not_followed(self):
         with Repo({"x.py": 'm = "gpt-5"\n'}) as outside, Repo() as repo:
