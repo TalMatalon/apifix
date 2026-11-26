@@ -424,6 +424,12 @@ class ComplexityTest(unittest.TestCase):
         ok, err = timed_scan_isolated(files, timeout=3)
         self.assertTrue(ok, err)
 
+    def test_safe2_many_keys_checked_for_rename_collisions_is_linear(self):
+        # Cycle 3 added a duplicate-key check; it must not rescan the container for every key.
+        src = "{" + ",".join(['"gpt-5": 1'] * 20000) + ', "gpt-6.1-sol": 2}\n'
+        ok, err = timed_scan_isolated({"a.json": src}, timeout=3)
+        self.assertTrue(ok, err)
+
     def test_safe2_callee_regex_on_long_member_chains_is_fast(self):
         src = ("a." * 140 + 'a b(model="o3-pro")\n') * 300
         ok, err = timed_scan_isolated({"a.py": src}, timeout=3)

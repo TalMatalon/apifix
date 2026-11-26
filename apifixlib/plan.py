@@ -216,7 +216,7 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
             reasons.append("part of an id built at runtime (a placeholder is next to it): the result may be another model")
         if context == "string" and not report_only:
             reasons += _literal_reasons(ctx, ext, start, start + len(rule["old"]), final, line_start)
-        if SQL_CMP.search(before_txt):
+        if before_txt.rstrip(" '\"")[-1:] in ("=", "(", ">") and SQL_CMP.search(before_txt):
             reasons.append("SQL: this may filter historical data, where the old id is correct")
         if ext == ".sql":
             reasons.append("SQL: this may filter historical data, where the old id is correct")
@@ -284,6 +284,17 @@ def _setter_outside(ctx, edits):
     return any(not any(s <= p < e for s, e, new in edits if not new) for p in ctx._re_cache["setter"])
 
 
+KEY_RE = re.compile(r"""["'`]([^"'`\n]{1,200})["'`]\s*:(?!:)""")
+
+
+def _container_keys(ctx, cont):
+    """Quoted keys (`"x":`) anywhere in a container, computed once per container."""
+    cache = ctx._re_cache.setdefault("keys", {})
+    if cont not in cache:
+        cache[cont] = {m.group(1) for m in KEY_RE.finditer(ctx.text, cont[0], cont[1])}
+    return cache[cont]
+
+
 def _literal_reasons(ctx, ext, s, e, final, line_start):
     """Reasons that come from the string literal around the id, not just the text right before it."""
     st, text = ctx.st, ctx.text
@@ -295,7 +306,7 @@ def _literal_reasons(ctx, ext, s, e, final, line_start):
     if ext in detect.JS_EXT and text[a] == "/" and re.search(r"(?:^|[(,=:\[!&|?{};]|\breturn)\s*\Z", text[max(0, a - 20):a]):
         out.append("inside a regular expression (matching, not choosing a model): check what it should match")
     before = text[max(line_start, a - 80):a].rstrip("rRbBuUfF@$")
-    if PATTERN_CALL.search(before):
+    if before.rstrip()[-1:] == "(" and PATTERN_CALL.search(before):
         out.append("used as a pattern or prefix (matching, not choosing a model): check what it should match")
     if ext in detect.CODE_EXT:
         # "gpt-5" + "-mini": the id is joined with another string, so the result is a different id.
@@ -311,7 +322,7 @@ def _literal_reasons(ctx, ext, s, e, final, line_start):
     # {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}: renaming the key would create a duplicate key.
     if final and re.match(r"\s*:(?!:)", text[b:b + 8]):
         cont = st.container(s)
-        if cont and re.search(r"[\"'`]" + re.escape(final) + r"[\"'`]\s*:", text[cont[0]:cont[1]]):
+        if cont and final in _container_keys(ctx, cont):
             out.append(f"{final} is already a key here: renaming would duplicate it")
     return out
 
