@@ -83,7 +83,7 @@ class RulesDataTest(unittest.TestCase):
         for r in rules:
             if r["kind"] != "model":
                 continue
-            final, walked = apifix.resolve_chain(rules, r["old"])
+            final, walked, _ = apifix.resolve_chain(rules, r["old"])
             self.assertLess(len(walked), 10, r["old"])
             if final is not None:
                 self.assertNotIn(final, retiring, f"{r['old']} -> {final} is itself retiring")
@@ -335,7 +335,10 @@ class CliTest(unittest.TestCase):
     def test_json_and_github_formats(self):
         with Repo({"src/a.py": 'm = "o3"'}) as r:
             _, out = self.run_cli("scan", r.root, "--format", "json")
-            self.assertEqual(json.loads(out)[0]["replace_with"], "gpt-6.1-sol")
+            doc = json.loads(out)
+            self.assertEqual(doc["schema_version"], 1)
+            self.assertEqual(doc["findings"][0]["replace_with"], "gpt-6.1-sol")
+            self.assertEqual(doc["findings"][0]["usage"], "assignment")
             _, out = self.run_cli("scan", r.root, "--format", "github")
             self.assertTrue(out.startswith("::"))
             self.assertIn("src/a.py,line=1", out)
@@ -349,8 +352,8 @@ class CliTest(unittest.TestCase):
                 self.assertNotIn(bad, out)
 
     def test_bad_date_rejected(self):
-        with Repo({}) as r, self.assertRaises(ValueError):
-            self.run_cli("scan", r.root, "--before", "11-12-2026")
+        with Repo({}) as r, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.run_cli("scan", r.root, "--before", "11-12-2026")[0], 2)
 
 
 if __name__ == "__main__":

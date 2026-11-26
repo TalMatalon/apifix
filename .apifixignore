@@ -4,3 +4,9 @@ tests
 README.md
 apifix.py
 .github
+apifixlib
+examples
+SECURITY.md
+CHANGELOG.md
+RELEASING.md
+docs

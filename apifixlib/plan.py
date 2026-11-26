@@ -1,0 +1,272 @@
+"""Scan a repository and build the findings model and change plan.
+
+Every output (text, JSON, annotations, markdown, the fix itself) is derived from the list this module
+returns. A finding is one occurrence of a retiring id or endpoint:
+
+  file, line, col, found, replace_with, shutdown, days_left, urgency, provider, kind, rule_id,
+  context      "code" | "string" | "comment" | "doc" | "data"
+  usage        "model-argument" (value of a `model` key/argument) | "assignment" | "mention"
+  confidence   "proven" (a model argument / model-named setting) | "inferred" (anything else)
+  auto_fixable True only when every safety condition holds; otherwise review_reason says why.
+  changes      extra edits beyond the rename (parameters removed or added)
+  fingerprint  stable id for baselines (file + found + the code line's text, not its line number)
+  _edits       private: exact (start, end, new_text) edits on the file text, used by apply.py
+  _sha         private: sha256 of the file text the edits were planned against
+"""
+import bisect
+import datetime as dt
+import hashlib
+import os
+import re
+
+from . import codemod, detect, discover
+from .rules import resolve_chain
+
+REPORT_ONLY_EXT = discover.DOC_EXT | discover.DATA_EXT
+# Signs that a file talks to Azure OpenAI, where the "model" is a deployment name chosen by the user.
+AZURE = re.compile(r"(?i)azure[\w.]*openai|openai[\w./-]*azure|openai\.azure\.com|deployment_?name|"
+                   r"azure_deployment|/openai/deployments/")
+# A setter call (`.temperature(0.2)`, `.topP(...)`) sets a parameter outside the argument list we edit.
+SETTER = re.compile(r"(?i)\.\s*(?:with_?|set_?|use_?)?(?:temperature|top_?p|top_?k)\s*\(")
+FT_TOKEN = re.compile(r"\bft:[^\s\"'`,;)\]}]+")
+SECRET = re.compile(r"(?:sk-(?:ant-|proj-|live-)?[A-Za-z0-9_\-]{6,}|AKIA[0-9A-Z]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+                    r"xox[abpr]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+MODEL_KEY_BEFORE = re.compile(r"""(?i)model[\w\-]*["']?\s*(?:=>|[:=])\s*["'`]?\s*(?:[\w\-]+[/:])?\Z""")
+CODE_SNIPPET_MAX = 160
+DOCS_URL = re.compile(r"https?://[^\s\"'`]*/docs?/[^\s\"'`]*\Z")
+
+
+def urgency(days):
+    if days < 0:
+        return "retired"
+    if days <= 14:
+        return "critical"
+    if days <= 45:
+        return "soon"
+    return "later"
+
+
+def snippet(line):
+    s = line.strip()
+    if len(s) > CODE_SNIPPET_MAX:
+        s = s[:CODE_SNIPPET_MAX - 1] + "…"
+    return SECRET.sub("[redacted]", s)
+
+
+class FileCtx:
+    """Per-file caches so cost stays linear in file size, not in findings x file size."""
+
+    def __init__(self, text, ext):
+        self.text = text
+        self.ext = ext
+        self._st = None
+        self._re_cache = {}
+        self.ignored_lines = None
+
+    @property
+    def st(self):
+        if self._st is None:
+            self._st = detect.Structure(self.text, self.ext)
+        return self._st
+
+    def search(self, rx):
+        if rx not in self._re_cache:
+            self._re_cache[rx] = bool(rx.search(self.text))
+        return self._re_cache[rx]
+
+
+def scan(root, rules, before=None, today=None, skipped=None, only=None):
+    """Return the sorted findings for `root`. Skipped files are appended to `skipped` with a reason.
+
+    `only` optionally limits the scan to a set of repo-relative paths (diff-scoped scans).
+    """
+    today = today or dt.date.today()
+    compiled = []
+    for r in rules:
+        if before is not None and r["shutdown"] > before:
+            continue
+        compiled.append((r, detect.pattern_for(r), r["old"].lstrip("/")))
+    by_old = {r["old"]: r for r in rules if r["kind"] == "model"}
+    chains = {}
+    findings = []
+    for path, rel in discover.iter_files(root, skipped):
+        if only is not None and rel not in only:
+            continue
+        text, meta = discover.read_text(path)
+        if text is None:
+            if skipped is not None:
+                skipped.append({"path": rel, "reason": meta})
+            continue
+        findings.extend(scan_text(rel, text, compiled, rules, by_old, chains, today))
+    findings.sort(key=lambda f: (f["shutdown"], f["file"], f["line"], f["col"]))
+    return findings
+
+
+def scan_text(rel, text, compiled, rules, by_old, chains, today):
+    ext = os.path.splitext(rel)[1].lower()
+    if os.path.basename(rel).startswith(".env") and ext not in discover.TEXT_EXT:
+        ext = ".env"
+    lines = text.split("\n")
+    ctx = FileCtx(text, ext)
+    sha = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    out, ft_cache, snip_cache, line_hash = [], {}, {}, {}
+    for lineno, line_start, m, rule in detect.find_matches(lines, compiled):
+        line = lines[lineno - 1]
+        if lineno not in ft_cache:
+            ft_cache[lineno] = [x.span() for x in FT_TOKEN.finditer(line)] if "ft:" in line else []
+        in_ft = next((sp for sp in ft_cache[lineno] if sp[0] <= m.start() < sp[1]), None)
+        if in_ft and m.start() != in_ft[0] + 3:
+            continue  # a later segment of a fine-tuned id (ft:<base>:org:<name>:id): only the base counts
+        f = make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_old, chains, today,
+                         bool(in_ft))
+        if f is None:
+            continue
+        if lineno not in snip_cache:
+            snip_cache[lineno] = snippet(line)
+        f["code"] = snip_cache[lineno]
+        if lineno not in line_hash:
+            line_hash[lineno] = hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()
+        f["fingerprint"] = hashlib.sha1(f"{rel}\0{rule['old']}\0{line_hash[lineno]}".encode("utf-8", "replace")
+                                        ).hexdigest()[:16]
+        f["_sha"] = sha
+        out.append(f)
+    resolve_conflicts(out)
+    return out
+
+
+def _chain(rules, by_old, chains, old):
+    if old not in chains:
+        chains[old] = resolve_chain(rules, old, _by_old=by_old)
+    return chains[old]
+
+
+def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_old, chains, today, in_ft):
+    line = lines[lineno - 1]
+    start = line_start + m.start()
+    report_only = ext in REPORT_ONLY_EXT
+    if report_only:
+        context = "doc" if ext in discover.DOC_EXT else "data"
+    else:
+        context = ctx.st.context(start)
+    # An identifier-shaped id (o3) in code outside a string is a variable/column name, not a model id.
+    if (rule["kind"] == "model" and context == "code" and detect.IDENT.match(rule["old"])
+            and (ext in detect.CODE_EXT or ext == ".sql")):
+        return None
+
+    if rule["kind"] == "model":
+        final, walked, problem = _chain(rules, by_old, chains, rule["old"])
+    else:
+        final, walked, problem = rule["new"], [rule], None
+    notes = list(dict.fromkeys(w["note"] for w in walked if w["note"]))
+    lo = max(0, m.start() - 64)
+    prefix = detect.provider_prefix(line[lo:m.start()], m.start() - lo)
+    usage, docs_link = "mention", False
+    before_txt = line[max(0, m.start() - 80):m.start()]
+    if MODEL_KEY_BEFORE.search(before_txt):
+        usage = "model-argument"
+    elif re.search(r"(?:=>|[:=])\s*[\"'`]?\Z", before_txt):
+        usage = "assignment"
+    if detect.url_around(line, m.start(), m.end()):
+        # Renamed like any other occurrence (`?model=gpt-realtime`, `/v1/models/gpt-5`): the URL names the
+        # model the same way an argument does. Marked so reports can show it.
+        usage = "url"
+        docs_link = bool(DOCS_URL.search(line[max(0, m.start() - 200):m.start()]))
+    confidence = "proven" if usage in ("model-argument", "url") else "inferred"
+
+    reasons, edits, changes = [], [], []
+    if in_ft:
+        reasons.append("fine-tuned model: it shuts down with its base model; retrain it on the replacement")
+    if rule["kind"] != "model":
+        reasons.append("endpoint change: the calling code has to change, not just a name")
+    elif problem == "cycle":
+        reasons.append("the rules have a replacement cycle for this id")
+    elif final is None:
+        reasons.append("no drop-in replacement")
+    if docs_link:
+        reasons.append("link to documentation: the new URL may not exist")
+    if report_only:
+        reasons.append("documentation" if context == "doc" else "data file (dataset or log), not rewritten")
+    if rule["provider"] == "openai" and (prefix == "azure" or ctx.search(AZURE)):
+        reasons.append("Azure OpenAI: this may be a deployment name; change the deployment in Azure first")
+    for w in walked:
+        if w["review"]:
+            reasons.append("needs a person: " + (w["note"].split(". ")[0] if w["note"] else "see the provider guide"))
+
+    if not reasons and rule["kind"] == "model":
+        for w in walked:
+            cm = w.get("codemod")
+            if cm:
+                if ctx.ignored_lines is None:
+                    ctx.ignored_lines = {i for i, ln in enumerate(lines, 1) if detect.INLINE_IGNORE.search(ln)}
+                planned, info = codemod.plan_call(ctx.text, ctx.st, ext, start, cm, ctx.ignored_lines)
+                if planned is not None:
+                    edits += planned
+                    changes += info
+                    if cm.get("drop_params") and ctx.search(SETTER):
+                        reasons.append("the file sets temperature/top_p/top_k through a method call")
+                elif cm.get("required"):
+                    reasons.append(info)
+                elif w["review_if"] and ctx.search(w["review_if"]):
+                    reasons.append(f"{info}, and this file sets " + "/".join(cm.get("drop_params", [])))
+            elif w["review_if"] and ctx.search(w["review_if"]):
+                reasons.append("the file uses parameters the replacement rejects")
+
+    auto = not reasons
+    if auto:
+        edits.append((start, start + len(rule["old"]), final))
+    days = (dt.date.fromisoformat(rule["shutdown"]) - today).days
+    return {
+        "file": rel, "line": lineno, "col": m.start() + 1,
+        "found": rule["old"], "replace_with": final, "shutdown": rule["shutdown"],
+        "days_left": days, "urgency": urgency(days),
+        "provider": rule["provider"], "kind": rule["kind"], "rule_id": rule["id"],
+        "source": rule["source"], "checked": rule["checked"],
+        "context": context, "usage": usage, "confidence": confidence,
+        "note": " ".join(notes), "code": "", "auto_fixable": auto,
+        "changes": changes if auto else [],
+        "review_reason": "; ".join(dict.fromkeys(reasons)),
+        "_edits": edits if auto else [],
+    }
+
+
+def _overlaps(a, b):
+    if a[0] == a[1] and b[0] == b[1]:
+        return a[0] == b[0]          # two insertions at the same point
+    if a[0] == a[1]:
+        return b[0] < a[0] < b[1]    # insertion strictly inside a replaced range
+    if b[0] == b[1]:
+        return a[0] < b[0] < a[1]
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def resolve_conflicts(findings):
+    """Two fixes in one file whose edits overlap (and are not the same edit) can't both be applied.
+
+    The first one (file order) wins; the other becomes REVIEW with the reason. Same edits (e.g. two ids in
+    one call both dropping `temperature`) are merged by apply.py. Accepted edits never overlap each other,
+    so checking the neighbours in start order is enough: O(n log n).
+    """
+    starts, accepted = [], []   # parallel, sorted by (start, end)
+    for f in findings:
+        if not f["auto_fixable"]:
+            continue
+        bad = None
+        for e in f["_edits"]:
+            k = bisect.bisect_left(starts, (e[0], e[1]))
+            for j in (k - 2, k - 1, k, k + 1):
+                if 0 <= j < len(accepted):
+                    e2, g = accepted[j]
+                    if e2 != e and _overlaps(e, e2):
+                        bad = g
+                        break
+            if bad:
+                break
+        if bad:
+            f["auto_fixable"] = False
+            f["review_reason"] = f"its fix overlaps the fix on line {bad['line']}: apply one, then re-run"
+            f["changes"], f["_edits"] = [], []
+            continue
+        for e in f["_edits"]:
+            k = bisect.bisect_left(starts, (e[0], e[1]))
+            starts.insert(k, (e[0], e[1]))
+            accepted.insert(k, (e, f))
