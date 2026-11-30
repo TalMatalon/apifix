@@ -60,9 +60,10 @@ to check it.
 
 | Feature | Status |
 |---|---|
-| `pr` mode: one PR with only the files apifix changed | Supported (not yet run end-to-end on a real repo) |
+| `pr` mode: one PR with only the files apifix changed; a later run updates the same PR | Supported (end-to-end test, `.github/workflows/e2e.yml`) |
+| Edits a person pushes to the fix branch | Replaced by the next run (the branch is rebuilt from the base). Merge or close the PR, or edit after merging |
 | `check` mode: fail on findings or on an incomplete scan | Supported |
-| `issue` mode: one countdown issue, closes itself | Supported (not yet run end-to-end) |
+| `issue` mode: one countdown issue, updated each run, closes itself | Supported (end-to-end test) |
 | `report` mode: annotations and a job summary | Supported (CI self-test) |
 | Write modes refused on `pull_request` / `pull_request_target` | Supported |
 | Actions pinned to commit SHAs | Supported (create-pull-request v7.0.11, checkout v4.4.0, setup-python v5.6.0) |

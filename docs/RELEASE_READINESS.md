@@ -24,8 +24,7 @@ corpus score: the corpus was tuned against. A fresh holdout should be written be
 
 What blocks a public launch (each one is a decision for Tal, or a one-time step):
 1. ~~Pin third-party actions to commit SHAs~~ Done 2026-11-30.
-2. Run the Action end-to-end (`pr` and `issue` modes) on a real test repo. So far only `report` mode
-   runs in CI.
+2. ~~Run the Action end-to-end~~ Done 2026-11-30: `pr` and `issue` modes pass on this repo (e2e workflow).
 3. ~~Choose a license~~ MIT (Tal, 2026-11-30). Making the repo public and the Marketplace listing are approved; steps in RELEASING.md.
 4. A fresh holdout run (the current one has been tuned against) with zero dangerous fixes.
 5. Tal's review of the 50 policy decisions marked `decided` (list in docs/POLICY_DECISIONS.md).
