@@ -11,5 +11,5 @@ Pipeline (each stage is its own module, and every output reads the same Finding 
   report.py    text / json / github / markdown output, all escaped for their channel
   cli.py       command line
 """
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 SCHEMA_VERSION = 1  # bump on any breaking change to the JSON output; additive fields don't bump it

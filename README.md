@@ -126,7 +126,7 @@ To add or update a retirement, edit `rules/<provider>.json`, bump its `checked` 
 
 ## Status
 
-v1.0.0, the first public release. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
+v1.0.1. In a library that lists many models on purpose, its tests still mention old ids: add `tests` and `*/tests` to `.apifixignore` if you don't want them in the PR. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
 
 ## License
 

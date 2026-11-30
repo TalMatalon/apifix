@@ -471,6 +471,50 @@ class Holdout3RegressionTest(unittest.TestCase):
         self.assertIn('value="gpt-6.1-sol">S', out)
 
 
+class CatalogTest(unittest.TestCase):
+    """1.0.1: found by scanning 14 large open-source AI repos. Libraries list every model they support;
+    renaming one entry of such a list drops support for the old name. Each test fails on 1.0.0."""
+
+    fixed = HoldoutRegressionTest.fixed
+    unchanged_review = Holdout3RegressionTest.unchanged_review
+
+    MANY = ["gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-4o", "gpt-4o-mini", "o4-mini", "gpt-5", "gpt-5-mini", "o3"]
+
+    def test_long_literal_list_is_review(self):
+        body = ",\n".join(f'    "{m}"' for m in self.MANY)
+        self.unchanged_review("models.py", f"ChatModel = Literal[\n{body}\n]\n")
+
+    def test_long_type_union_is_review(self):
+        self.unchanged_review("models.ts", "type ChatModel = " + " | ".join(f"'{m}'" for m in self.MANY) + ";\n")
+
+    def test_short_fallback_list_still_renames(self):
+        _, out = self.fixed("a.py", 'FALLBACK = ["gpt-5", "gpt-4.1", "o4-mini"]\n')
+        self.assertEqual(out, 'FALLBACK = ["gpt-6.1-sol", "gpt-4.1", "o4-mini"]\n')
+
+    def test_table_keyed_by_model_is_review(self):
+        self.unchanged_review("prices.py", 'PRICE = {"gpt-5": 1.25, "o3": 2.0, "gpt-4.1": 2.0, "gpt-4o": 2.5}\n')
+
+    def test_docstring_listing_models_is_review(self):
+        src = 'def f():\n    """Supported by `gpt-5`, `gpt-5-mini`,\n    `o3`, `gpt-4.1` and `gpt-4o`."""\n'
+        self.unchanged_review("a.py", src)
+
+    def test_recorded_response_is_review(self):
+        src = '{"id": "msg_01", "model": "claude-sonnet-4-5", "stop_reason": "end_turn", "usage": {"input_tokens": 1}}\n'
+        self.unchanged_review("tests/data/resp.json", src)
+
+    def test_request_fixture_still_renames(self):
+        _, out = self.fixed("tests/fixtures/req.json", '{"model": "gpt-5-mini", "input": "hi"}\n')
+        self.assertEqual(out, '{"model": "gpt-6.1-terra", "input": "hi"}\n')
+
+    def test_cassette_is_review(self):
+        self.unchanged_review("tests/cassettes/test_chat.yaml", "body: '{\"model\": \"gpt-5\"}'\n")
+
+    def test_model_registry_config_is_review(self):
+        names = [f"gpt-4.{i}" for i in range(10)] + [f"claude-x-{i}" for i in range(10)] + ["gpt-5"]
+        src = "".join(f"- name: {n}\n  edit_format: diff\n" for n in names)
+        self.unchanged_review("model-settings.yml", src, n=None)
+
+
 class EmbeddedCodemodTest(unittest.TestCase):
     """Codemods inside a string: a notebook cell line, a curl JSON body. Exact or REVIEW, never a guess."""
 

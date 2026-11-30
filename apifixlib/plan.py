@@ -222,6 +222,14 @@ def make_finding(rel, ext, ctx, lines, lineno, line_start, m, rule, rules, by_ol
             reasons.append("SQL: this may filter historical data, where the old id is correct")
         if MODEL_NAME_BEFORE.search(before_txt):
             reasons.append("a public alias that clients send (model_name): renaming it breaks callers")
+        if ext in REGISTRY_EXT and _file_model_count(ctx) >= FILE_CATALOG_MIN:
+            reasons.append("this config file lists many models (a model registry or settings table): renaming an "
+                           "entry gives the new model the old one's settings; add an entry for it instead")
+        if context == "string" and ext in (".json", ".jsonl") and _in_recorded_response(ctx, start):
+            reasons.append("inside a recorded API response (it says which model answered): leave it, or re-record")
+        if RECORDED.search("/" + rel):
+            reasons.append("recorded test data (a cassette or snapshot of a real response): re-record it "
+                           "instead of editing it")
         if ext == ".ipynb" and _in_notebook_output(ctx, start):
             reasons.append("inside a notebook output (a record of what ran)")
     if report_only:
@@ -289,6 +297,60 @@ def _setter_outside(ctx, edits):
     return any(not any(s <= p < e for s, e, new in edits if not new) for p in ctx._re_cache["setter"])
 
 
+RECORDED = re.compile(r"/(?:cassettes?|snapshots?|__snapshots__|recordings?|vcr_cassettes|"
+                      r"http_?recordings?)/", re.I)
+CATALOG_MIN = 4          # model ids in a dict whose keys are model ids
+LIST_CATALOG_MIN = 8     # model ids in one list, tuple or type union
+MODEL_LIT = re.compile(r"""(?P<q>["'`])(?P<id>(?:[\w.-]{1,30}[:/])?(?:gpt-|chatgpt-|claude-|gemini-|text-embedding-|dall-e-|whisper-|tts-|"""
+                       r"""davinci|babbage|codex-|omni-moderation|computer-use-|o[1-9](?=[-"'`]))[\w.:/-]*)(?P=q)""")
+
+
+MODEL_BARE = re.compile(r"(?<![\w.-])(?:gpt-|chatgpt-|o[1-9](?![\w.])|o[1-9]-|claude-|gemini-|text-embedding-|dall-e-|"
+                        r"whisper-|tts-)[\w.:-]*\w")
+
+
+REGISTRY_EXT = {".yaml", ".yml", ".json", ".jsonc", ".toml"}
+FILE_CATALOG_MIN = 20    # distinct model ids in one config file
+RESPONSE_KEYS = {"stop_reason", "choices", "finish_reason", "output_text"}
+
+
+def _file_model_count(ctx):
+    if "file_models" not in ctx._re_cache:
+        ctx._re_cache["file_models"] = len({m.lower() for m in MODEL_BARE.findall(ctx.text)})
+    return ctx._re_cache["file_models"]
+
+
+def _in_recorded_response(ctx, pos):
+    """The id is the "model" of an API response object (has usage plus stop_reason/choices/...)."""
+    cont = ctx.st.container(pos)
+    while cont:
+        keys = _container_keys(ctx, cont)
+        if "usage" in keys and keys & RESPONSE_KEYS:
+            return True
+        o = ctx.st.parent.get(cont[0], -1)
+        cont = (o, ctx.st.pairs[o]) if o >= 0 else None
+    return False
+
+
+def _catalog_size(ctx, cont):
+    """How many distinct quoted model ids are in this container, computed once per container."""
+    cache = ctx._re_cache.setdefault("catalog", {})
+    if cont not in cache:
+        cache[cont] = len({m.group("id") for m in MODEL_LIT.finditer(ctx.text, cont[0], cont[1])})
+    return cache[cont]
+
+
+def _union_size(text, a, b):
+    """Model ids in the TypeScript union around a literal (`"a" | "b" | ...`), bounded to 4 KB each way."""
+    lo = text.rfind(";", max(0, a - 4096), a)
+    lo = max(lo, text.rfind("=", max(0, a - 4096), a))
+    hi = text.find(";", b, b + 4096)
+    seg = text[lo + 1:hi if hi >= 0 else b + 4096]
+    if seg.count("|") < LIST_CATALOG_MIN - 1:
+        return 0
+    return len({m.group("id") for m in MODEL_LIT.finditer(seg)})
+
+
 KEY_RE = re.compile(r"""["'`]([^"'`\n]{1,200})["'`]\s*:(?!:)""")
 
 
@@ -324,6 +386,27 @@ def _literal_reasons(ctx, ext, s, e, final, line_start):
             ca = CONCAT_AFTER.match(text, b)
             if ca and ID_CH.match(text[ca.end():ca.end() + 1] or " "):
                 out.append("joined with another string: the result is a different id")
+    # Literal["gpt-5", "gpt-5-mini", "o3", ... dozens more]: the list of models a library supports. Renaming
+    # one entry drops support for the old name and duplicates the new one. Small lists in an application
+    # (a fallback chain, an allow-list of a few ids) stay AUTO.
+    cont = st.container(s)
+    if cont and text[cont[0]] in "[(" and _catalog_size(ctx, cont) >= LIST_CATALOG_MIN:
+        out.append("one of many model names in a list (a catalog of supported models): renaming it drops "
+                   "the old name; add the new one instead")
+    elif "\n" in text[a:b] and len({m.lower() for m in MODEL_BARE.findall(text, a, b)}) >= CATALOG_MIN:
+        out.append("one of several models listed in documentation text (a docstring or multi-line string): "
+                   "it describes those models, so the old name may be correct; check it")
+    elif ext in detect.JS_EXT and _union_size(text, a, b) >= LIST_CATALOG_MIN:
+        out.append("one of many model names in a type union (a catalog of supported models): renaming it "
+                   "drops the old name; add the new one instead")
+    # {"gpt-5": {...}, "o3": {...}, "gpt-5-mini": {...}}: the id is a key in a table of models (pricing,
+    # limits, capabilities). Renaming keys gives the new model the old one's data, and two old keys that map
+    # to the same replacement silently overwrite each other, so a person decides.
+    if re.match(r"\s*:(?!:)", text[b:b + 8]):
+        cont = st.container(s)
+        if cont and text[cont[0]] == "{" and _catalog_size(ctx, cont) >= CATALOG_MIN:
+            out.append("a key in a table of models (pricing, limits or capabilities): renaming it gives the new "
+                       "model the old one's data; add an entry for the new model instead")
     # {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}: renaming the key would create a duplicate key.
     if final and re.match(r"\s*:(?!:)", text[b:b + 8]):
         cont = st.container(s)
