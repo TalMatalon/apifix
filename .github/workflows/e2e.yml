@@ -69,8 +69,11 @@ jobs:
       - name: "Check: one open issue with the findings"
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
-            --jq "[.[] | select(.title == env.ISSUE_TITLE and .pull_request == null)]" > issues.json
+          for i in 1 2 3 4 5 6; do  # the issues list can lag a few seconds behind a create
+            gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq "[.[] | select(.title == env.ISSUE_TITLE and .pull_request == null)]" > issues.json
+            [ "$(jq length issues.json)" -ge 1 ] && break; sleep 5
+          done
           test "$(jq length issues.json)" = "1"
           echo "ISSUE=$(jq '.[0].number' issues.json)" >> "$GITHUB_ENV"
           jq -r '.[0].body' issues.json | grep -q 'claude-sonnet-4-5'
@@ -97,4 +100,7 @@ jobs:
         run: |
           [ -n "${PR:-}" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f state=closed >/dev/null || true
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$FIX_BRANCH" >/dev/null 2>&1 || true
-          [ -n "${ISSUE:-}" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed >/dev/null || true
+          for n in $(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+                     --jq '.[] | select(.title == env.ISSUE_TITLE and .pull_request == null) | .number'); do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" -f state=closed -f state_reason=not_planned >/dev/null || true
+          done
