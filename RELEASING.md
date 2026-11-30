@@ -14,6 +14,8 @@ Steps marked **Tal** need the repository owner in the GitHub web UI. The rest Cl
    README status line to the release, and move the CHANGELOG entry from "unreleased" to the date.
 5. Tag `v1.0.0` and move the major tag `v1` to the same commit (`git tag -f v1 && git push -f origin v1`).
 6. **Tal**: Settings > General > Danger Zone > Change visibility > Public.
+   Before step 7: two-factor authentication must be on for the account (Settings > Password and
+   authentication); GitHub requires it to publish to the Marketplace.
 7. **Tal**: Releases > Draft a new release > tag `v1.0.0`, tick "Publish this Action to the GitHub
    Marketplace", pick the categories (suggested: Code quality, Utilities), accept the Marketplace developer
    agreement if asked (one time, needs 2FA), and publish. GitHub checks that `action.yml` has a unique
