@@ -127,3 +127,7 @@ To add or update a retirement, edit `rules/<provider>.json`, bump its `checked` 
 ## Status
 
 Pre-release (0.3.0). The repo is private while the data and the Action are being checked.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

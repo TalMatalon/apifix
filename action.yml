@@ -123,6 +123,12 @@ runs:
         body-path: ${{ runner.temp }}/apifix-body.md
         delete-branch: true
 
+    - name: Explain a refused pull request
+      if: failure() && steps.pr.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::error::apifix: GitHub refused to open the pull request. If the log above says 'GitHub Actions is not permitted to create or approve pull requests', turn on Settings > Actions > General > Workflow permissions > 'Allow GitHub Actions to create and approve pull requests' (for an organization, also in the organization's Actions settings). The fixes were pushed to the branch; nothing else changed."
+
     - name: Update countdown issue
       if: inputs.mode == 'issue'
       shell: bash
