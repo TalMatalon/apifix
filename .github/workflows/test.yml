@@ -1,0 +1,38 @@
+name: test
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: {python: ["3.10", "3.12", "3.13"]}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: {python-version: "${{ matrix.python }}"}
+      - run: python3 -m unittest discover -s tests -v
+      - name: Corpus (1000 cases)
+        run: python3 tests/run_corpus.py --min-pass 995
+
+  action-self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Make a sample repo that uses retiring models
+        run: |
+          mkdir -p "$RUNNER_TEMP/sample"
+          printf 'client.responses.create(model="gpt-5", input="hi")\nmodel = "o3-pro"\n' > "$RUNNER_TEMP/sample/app.py"
+      - name: Run the action in report mode
+        id: apifix
+        uses: ./
+        with: {mode: report, path: "${{ runner.temp }}/sample"}
+      - name: Check outputs
+        env: {N: "${{ steps.apifix.outputs.findings }}", A: "${{ steps.apifix.outputs.auto_fixable }}"}
+        run: |
+          test "$N" = "2" && test "$A" = "1"
+          test "${{ steps.apifix.outputs.complete }}" = "true"
+          python3 -I apifix.py fix "$RUNNER_TEMP/sample"
+          grep -q 'model="gpt-6.1-sol"' "$RUNNER_TEMP/sample/app.py"
+          grep -q '"o3-pro"' "$RUNNER_TEMP/sample/app.py"

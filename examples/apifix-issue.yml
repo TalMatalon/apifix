@@ -1,0 +1,15 @@
+# Copy to .github/workflows/apifix-issue.yml: every Monday, keep one issue up to date with a countdown
+# of the AI models and endpoints in this repo that are being retired. The issue closes itself when done.
+name: apifix-issue
+on:
+  schedule: [{cron: "0 6 * * 1"}]
+  workflow_dispatch:
+permissions: {contents: read, issues: write}
+concurrency: {group: apifix-issue, cancel-in-progress: false}  # one run at a time: no duplicate PRs/issues
+jobs:
+  apifix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: TalMatalon/apifix@main
+        with: {mode: issue}

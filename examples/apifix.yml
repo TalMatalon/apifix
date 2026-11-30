@@ -1,13 +1,15 @@
-# Copy to .github/workflows/apifix.yml in your repo. Runs weekly and on demand.
+# Copy to .github/workflows/apifix.yml in your repo.
+# Runs every Monday and on demand, and opens a pull request with the safe fixes.
 name: apifix
 on:
   schedule: [{cron: "0 6 * * 1"}]
   workflow_dispatch:
 permissions: {contents: write, pull-requests: write}
+concurrency: {group: apifix-pr, cancel-in-progress: false}  # one run at a time: no duplicate PRs/issues
 jobs:
   apifix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: TalMatalon/apifix@main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: TalMatalon/apifix@main   # pin to a release tag once one exists
         with: {mode: pr}
