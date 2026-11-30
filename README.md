@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: TalMatalon/apifix@main
+      - uses: TalMatalon/apifix@v1
         with: {mode: pr}
 ```
 
@@ -65,7 +65,7 @@ Block pull requests that add a retiring id: [`examples/apifix-check.yml`](exampl
 | `path` | `.` | directory to scan |
 | `token` | `github.token` | token used to open the PR |
 
-Outputs: `findings`, `auto_fixable`, `pull-request-url`. Every finding is also shown as an inline annotation on the file, and as a table in the job summary. For `mode: pr`, allow Actions to create pull requests in the repo settings (Settings, Actions, General, Workflow permissions).
+Outputs: `findings`, `auto_fixable`, `pull-request-url`. Every finding is also shown as an inline annotation on the file, and as a table in the job summary. For `mode: pr`, allow Actions to create pull requests in the repo settings (Settings, Actions, General, Workflow permissions). Each run rebuilds the fix branch from your base branch, so merge or close the PR rather than pushing your own edits to it.
 
 ## Use it from the command line
 
@@ -126,7 +126,7 @@ To add or update a retirement, edit `rules/<provider>.json`, bump its `checked` 
 
 ## Status
 
-Pre-release (0.3.0). The repo is private while the data and the Action are being checked.
+v1.0.0, the first public release. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
 
 ## License
 
