@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: TalMatalon/apifix@main
+      - uses: TalMatalon/apifix@v1
         with: {mode: pr}
 ```
 
@@ -126,7 +126,7 @@ To add or update a retirement, edit `rules/<provider>.json`, bump its `checked` 
 
 ## Status
 
-Pre-release (0.3.0). The repo is private while the data and the Action are being checked.
+v1.0.0, the first public release. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
 
 ## License
 

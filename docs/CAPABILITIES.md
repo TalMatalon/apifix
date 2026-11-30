@@ -1,4 +1,4 @@
-# What apifix can and can't do (v0.3.0, after cycle 3)
+# What apifix can and can't do (v1.0.0)
 
 **Supported** means it works and a test proves it. **Limited** means it works in the common case and
 fails safe (REVIEW, no edit) otherwise. **Unsupported** means apifix does nothing with it, so a person has

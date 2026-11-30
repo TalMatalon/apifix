@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 1.0.0 (2026-11-30)
+
+First public release. MIT license. Everything below (developed as 0.3.0) is in it.
 
 Cycle 3 (blind holdout 237/250 before fixes, 248/250 after; red team round 2):
 - REVIEW instead of a rename when the id is in a regex literal or a whole literal passed to a pattern call,
