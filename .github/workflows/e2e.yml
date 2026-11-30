@@ -1,0 +1,100 @@
+# End-to-end test of the Action's pr and issue modes on this repository. See tests/e2e/README.md.
+name: e2e
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**", "e2e/**"]
+permissions: {contents: write, pull-requests: write, issues: write}
+concurrency: {group: apifix-e2e, cancel-in-progress: false}
+jobs:
+  e2e:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[e2e]')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FIX_BRANCH: apifix/e2e-${{ github.run_id }}
+      ISSUE_TITLE: apifix e2e ${{ github.run_id }}
+      FX: tests/e2e/fixture
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Plant an untracked credentials-like file (must never be committed)
+        run: |
+          echo '{"private_key": "not-a-real-key"}' > "$FX/gha-creds-e2e.json"
+
+      - name: "pr mode: first run"
+        id: run1
+        uses: ./
+        with: {mode: pr, path: "tests/e2e/fixture", branch: "${{ env.FIX_BRANCH }}"}
+      - name: "Check: one PR, only the changed files, correct content"
+        env: {URL: "${{ steps.run1.outputs.pull-request-url }}"}
+        run: |
+          set -euo pipefail
+          test -n "$URL" || { echo "::error::no PR was opened"; exit 1; }
+          N="${URL##*/}"; echo "PR=$N" >> "$GITHUB_ENV"
+          FILES=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$N/files" --jq '.[].filename' | sort | tr '\n' ' ')
+          echo "PR files: $FILES"
+          test "$FILES" = "$FX/app.py $FX/config.json " || { echo "::error::PR has other files: $FILES"; exit 1; }
+          APP=$(gh api "repos/$GITHUB_REPOSITORY/contents/$FX/app.py?ref=$FIX_BRANCH" --jq .content | base64 -d)
+          echo "$APP"
+          grep -q 'model="claude-sonnet-5-5"' <<<"$APP"
+          ! grep -q temperature <<<"$APP"
+          git ls-remote --exit-code origin "refs/heads/$FIX_BRANCH" >/dev/null
+
+      - name: Push a person's edit to the fix branch
+        run: |
+          set -euo pipefail
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/contents/$FX/other.py?ref=$FIX_BRANCH" --jq .sha)
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$FX/other.py" -f branch="$FIX_BRANCH" \
+            -f message="person's edit" -f sha="$SHA" -f content="$(printf 'unrelated = 2  # edited by a person\n' | base64 -w0)" >/dev/null
+      - name: "pr mode: second run"
+        id: run2
+        uses: ./
+        with: {mode: pr, path: "tests/e2e/fixture", branch: "${{ env.FIX_BRANCH }}"}
+      - name: "Check: same PR updated, no second PR; report what happened to the person's edit"
+        env: {URL: "${{ steps.run2.outputs.pull-request-url }}"}
+        run: |
+          set -euo pipefail
+          test "${URL##*/}" = "$PR" || { echo "::error::second run opened PR ${URL##*/}, expected $PR"; exit 1; }
+          OPEN=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:$FIX_BRANCH" --jq length)
+          test "$OPEN" = "1"
+          if gh api "repos/$GITHUB_REPOSITORY/contents/$FX/other.py?ref=$FIX_BRANCH" --jq .content | base64 -d | grep -q edited; then
+            echo "::notice::a person's edit on the fix branch was kept by the second run"
+          else
+            echo "::warning::a person's edit on the fix branch was replaced by the second run (create-pull-request rebuilds the branch)"
+          fi
+
+      - name: "issue mode: first run"
+        uses: ./
+        with: {mode: issue, path: "tests/e2e/fixture", issue-title: "${{ env.ISSUE_TITLE }}"}
+      - name: "Check: one open issue with the findings"
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.title == env.ISSUE_TITLE and .pull_request == null)]" > issues.json
+          test "$(jq length issues.json)" = "1"
+          echo "ISSUE=$(jq '.[0].number' issues.json)" >> "$GITHUB_ENV"
+          jq -r '.[0].body' issues.json | grep -q 'claude-sonnet-4-5'
+      - name: "issue mode: second run updates the same issue"
+        uses: ./
+        with: {mode: issue, path: "tests/e2e/fixture", issue-title: "${{ env.ISSUE_TITLE }}"}
+      - name: "Check: still one issue"
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == env.ISSUE_TITLE and .pull_request == null)] | length")" = "1"
+      - name: Remove every retiring id from the workspace copy
+        run: |
+          python3 -I apifix.py fix "$FX" >/dev/null || true
+          sed -i 's/gpt-5/gpt-6.1-sol/' "$FX/NOTES.md"
+          python3 -I apifix.py scan "$FX" || true
+      - name: "issue mode: nothing left, the issue closes itself"
+        uses: ./
+        with: {mode: issue, path: "tests/e2e/fixture", issue-title: "${{ env.ISSUE_TITLE }}"}
+      - name: "Check: issue closed"
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq .state)" = "closed"
+
+      - name: Clean up (close the PR, delete the branch, close the issue)
+        if: always()
+        run: |
+          [ -n "${PR:-}" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f state=closed >/dev/null || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$FIX_BRANCH" >/dev/null 2>&1 || true
+          [ -n "${ISSUE:-}" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed >/dev/null || true

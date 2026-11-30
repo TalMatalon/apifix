@@ -113,8 +113,7 @@ runs:
     - name: Open pull request
       id: pr
       if: inputs.mode == 'pr' && steps.fix.outputs.changed != '0' && steps.fix.outputs.changed != ''
-      # NOTE: pin to a full commit SHA before release (see RELEASING.md).
-      uses: peter-evans/create-pull-request@v7
+      uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
       with:
         token: ${{ inputs.token }}
         branch: ${{ inputs.branch }}
@@ -138,14 +137,18 @@ runs:
         ARGS=(); [ -n "$BEFORE" ] && ARGS=(--before "$BEFORE")
         python3 -I "$APIFIX" scan --format markdown "${ARGS[@]}" -- "$SCAN_PATH" > "$RUNNER_TEMP/apifix-issue.md" || true
         printf '\n\n<sub>Updated by apifix on %s. This issue closes itself when nothing is left.</sub>\n' "$(date -u +%Y-%m-%d)" >> "$RUNNER_TEMP/apifix-issue.md"
-        NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number,title \
-              --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+        # REST list, not search: a just-created issue is not in the search index yet, which would make duplicates.
+        NUM=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq '.[] | select(.pull_request == null and .title == env.TITLE) | .number' | head -n 1)
         if [ "$N" = "0" ]; then
-          if [ -n "$NUM" ]; then gh issue close "$NUM" --repo "$GITHUB_REPOSITORY" --comment "Nothing retiring is left in this repo."; fi
+          if [ -n "$NUM" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUM/comments" -f body="Nothing retiring is left in this repo." >/dev/null
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$NUM" -f state=closed -f state_reason=completed >/dev/null
+          fi
         elif [ -n "$NUM" ]; then
-          gh issue edit "$NUM" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/apifix-issue.md"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$NUM" -F "body=@$RUNNER_TEMP/apifix-issue.md" >/dev/null
         else
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/apifix-issue.md"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -F "body=@$RUNNER_TEMP/apifix-issue.md" >/dev/null
         fi
 
     - name: Fail if something will break

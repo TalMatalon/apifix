@@ -29,8 +29,8 @@ What apifix guarantees, with the tests that prove it (`tests/test_security.py`, 
 
 - A repository's own `.apifixignore` and `apifix: ignore` comments can hide findings from `mode: check` on
   a fork PR. Review changes to `.apifixignore` like any other change.
-- `peter-evans/create-pull-request` is referenced by tag (`@v7`); it must be pinned to a full commit SHA
-  before the first release (see RELEASING.md).
+- Third-party actions are pinned to full commit SHAs (`peter-evans/create-pull-request` v7.0.11,
+  `actions/checkout` v4.4.0, `actions/setup-python` v5.6.0). Update them deliberately, re-checking the SHA.
 - apifix matches model ids in text. It does not resolve values computed at runtime (environment variables,
   config services, string building); those call sites are not reported.
 

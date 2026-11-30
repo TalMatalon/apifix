@@ -65,7 +65,7 @@ to check it.
 | `issue` mode: one countdown issue, closes itself | Supported (not yet run end-to-end) |
 | `report` mode: annotations and a job summary | Supported (CI self-test) |
 | Write modes refused on `pull_request` / `pull_request_target` | Supported |
-| Actions pinned to commit SHAs | Not yet (tag `@v7`); release blocker |
+| Actions pinned to commit SHAs | Supported (create-pull-request v7.0.11, checkout v4.4.0, setup-python v5.6.0) |
 | Managed section in an issue that keeps user text | Unsupported (the issue body is replaced) |
 
 ## Product features
