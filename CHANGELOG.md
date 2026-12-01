@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.1 (2026-12-01)
+
+Fewer wrong automatic edits in libraries and frameworks. Found by scanning 14 large open-source AI repos
+(openai-python, LangChain, LiteLLM, pydantic-ai, crewAI, mem0, aider and others); see docs/REAL_WORLD_SCAN.md.
+These are now REVIEW instead of a rename:
+- an id in a list, tuple or type union with 8+ distinct model ids (a catalog of supported models, such as an
+  SDK's `Literal[...]`), in a dict keyed by 4+ model ids (a pricing or capability table), or in a multi-line
+  docstring that lists 4+ models;
+- every id in a YAML/JSON/TOML config file that lists 20+ distinct models (a model registry);
+- the `model` of a recorded API response in JSON, and anything under a `cassettes/`, `snapshots/` or
+  `recordings/` folder.
+Short lists in application code (a fallback chain, an allow-list of a few ids) are still renamed.
+Effect: openai-python 732 automatic edits -> 52, aider 127 -> 2, pydantic-ai 1659 -> 741, crewAI 182 -> 87.
+Corpus 1000/1000 and holdouts unchanged; 155 tests.
+
 ## 1.0.0 (2026-11-30)
 
 First public release. MIT license. Everything below (developed as 0.3.0) is in it.
