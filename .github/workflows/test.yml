@@ -34,5 +34,5 @@ jobs:
           test "$N" = "2" && test "$A" = "1"
           test "${{ steps.apifix.outputs.complete }}" = "true"
           python3 -I apifix.py fix "$RUNNER_TEMP/sample"
-          grep -q 'model="gpt-6.1-sol"' "$RUNNER_TEMP/sample/app.py"
+          grep -q 'model="gpt-6.2-sol"' "$RUNNER_TEMP/sample/app.py"
           grep -q '"o3-pro"' "$RUNNER_TEMP/sample/app.py"

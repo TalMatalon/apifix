@@ -87,7 +87,7 @@ jobs:
       - name: Remove every retiring id from the workspace copy
         run: |
           python3 -I apifix.py fix "$FX" >/dev/null || true
-          sed -i 's/gpt-5/gpt-6.1-sol/' "$FX/NOTES.md"
+          sed -i 's/gpt-5/gpt-6.2-sol/' "$FX/NOTES.md"
           python3 -I apifix.py scan "$FX" || true
       - name: "issue mode: nothing left, the issue closes itself"
         uses: ./
