@@ -407,7 +407,7 @@ def _literal_reasons(ctx, ext, s, e, final, line_start):
         if cont and text[cont[0]] == "{" and _catalog_size(ctx, cont) >= CATALOG_MIN:
             out.append("a key in a table of models (pricing, limits or capabilities): renaming it gives the new "
                        "model the old one's data; add an entry for the new model instead")
-    # {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}: renaming the key would create a duplicate key.
+    # {"gpt-5": 1.25, "gpt-6.2-sol": 1.5}: renaming the key would create a duplicate key.
     if final and re.match(r"\s*:(?!:)", text[b:b + 8]):
         cont = st.container(s)
         if cont and final in _container_keys(ctx, cont):

@@ -224,7 +224,7 @@ class FilesystemTest(unittest.TestCase):
     def test_safe_utf8_bom_is_preserved(self):
         with Repo({"a.py": '﻿m = "gpt-5"\n'}) as repo:
             fix(repo)
-            self.assertEqual(repo.read("a.py"), '﻿m = "gpt-6.1-sol"\n')
+            self.assertEqual(repo.read("a.py"), '﻿m = "gpt-6.2-sol"\n')
 
 
 # ---------------------------------------------------------------------------------------------

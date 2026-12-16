@@ -426,7 +426,7 @@ class ComplexityTest(unittest.TestCase):
 
     def test_safe2_many_keys_checked_for_rename_collisions_is_linear(self):
         # Cycle 3 added a duplicate-key check; it must not rescan the container for every key.
-        src = "{" + ",".join(['"gpt-5": 1'] * 20000) + ', "gpt-6.1-sol": 2}\n'
+        src = "{" + ",".join(['"gpt-5": 1'] * 20000) + ', "gpt-6.2-sol": 2}\n'
         ok, err = timed_scan_isolated({"a.json": src}, timeout=3)
         self.assertTrue(ok, err)
 

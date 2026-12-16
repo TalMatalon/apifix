@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2 (2026-12-16)
+
+Rules re-checked against OpenAI's and Anthropic's official deprecation pages on 2026-12-16.
+- `gpt-5`, `o3`, `gpt-5-pro`, `o3-pro` (retired 2026-12-11) now move to `gpt-6.2-sol`, OpenAI's current listed
+  replacement (was `gpt-6.1-sol`). `gpt-5.1` and `gpt-5.3-codex` (2027-04-01) also move to `gpt-6.2-sol` (was `gpt-6-sol`).
+- The note on those findings names `gpt-6.3-astra`, OpenAI's new flagship ($8/$40 per MTok vs $2/$10), as the
+  stronger option. apifix itself only writes the listed replacement.
+- Undated `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini` are now on OpenAI's list for 2027-01-14 (only the dated
+  snapshots were before) and move to `gpt-6-luna`. `gpt-4.1-nano` is not on the list.
+- New: `gpt-realtime-2` -> `gpt-realtime-2.1` and `gpt-live-1` -> `gpt-live-1.1` (2027-06-01).
+- Corpus and holdout expectations updated to the new targets (cases that used `gpt-6.1-sol` as an already-migrated id
+  now use `gpt-6.2-sol`, so they test the same thing). Corpus 1000/1000, holdout failures unchanged; 160 tests.
+
 ## 1.0.1 (2026-12-01)
 
 Fewer wrong automatic edits in libraries and frameworks. Found by scanning 14 large open-source AI repos

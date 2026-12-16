@@ -1,8 +1,8 @@
 # apifix
 
-**Your code calls `gpt-5`, `o3` or `claude-sonnet-4-5`. Those models are being switched off. apifix finds every call site and opens a pull request with the fix.**
+**Your code calls `gpt-5`, `o3` or `claude-sonnet-4-5`. Those models are being switched off (GPT-5 and o3 already were, on 11 December 2026). apifix finds every call site and opens a pull request with the fix.**
 
-On **11 December 2026** OpenAI retires the original GPT-5 family and o3. Requests to a retired model fail. apifix scans a repo for exact model ids and endpoints that are on the providers' official retirement lists, rewrites the safe ones, and flags the rest for a person.
+On **11 December 2026** OpenAI retired the original GPT-5 family and o3, and requests to them now fail. apifix moves them to OpenAI's listed replacement, `gpt-6.2-sol`, and its note points to `gpt-6.3-astra` (the new flagship, about 4x the price) if you need more. apifix scans a repo for exact model ids and endpoints that are on the providers' official retirement lists, rewrites the safe ones, and flags the rest for a person.
 
 ```
 $ python3 apifix.py scan .
@@ -10,12 +10,12 @@ $ python3 apifix.py scan .
 
 [2026-12-11, 15d] config/models.yaml:3  gpt-5-mini -> gpt-6.1-terra  [AUTO-FIX]
     summarizer: gpt-5-mini
-[2026-12-11, 15d] src/agent.py:12  gpt-5 -> gpt-6.1-sol  [AUTO-FIX]
+[2026-12-11, 15d] src/agent.py:12  gpt-5 -> gpt-6.2-sol  [AUTO-FIX]
     resp = client.responses.create(model="gpt-5", input=prompt)
-[2026-12-11, 15d] src/research.py:40  o3-pro -> gpt-6.1-sol  [REVIEW]
+[2026-12-11, 15d] src/research.py:40  o3-pro -> gpt-6.2-sol  [REVIEW]
     model = "o3-pro"
     why review: the model id is not passed directly as a call argument
-    note: The replacement needs reasoning.mode: pro in the Responses API.
+    note: The replacement needs reasoning.mode: pro in the Responses API. gpt-6.3-astra (OpenAI's flagship, about 4x the price) is a stronger option if you need it; apifix uses the listed replacement.
 ```
 
 ## Upcoming retirements covered
@@ -26,18 +26,19 @@ $ python3 apifix.py scan .
 | 2026-11-30 | OpenAI | `/v1/prompts` endpoint | none (move prompts into code) |
 | 2026-11-30 | OpenAI | `/v1/evals` becomes read-only | Promptfoo (review) |
 | 2026-12-01 | OpenAI | `gpt-image-1-mini`, `gpt-image-1.5`, `chatgpt-image-latest` | `gpt-image-2.6-flare` |
-| **2026-12-11** | OpenAI | `gpt-5`, `o3` (+ dated snapshots) | `gpt-6.1-sol` |
+| **2026-12-11** | OpenAI | `gpt-5`, `o3` (+ dated snapshots) | `gpt-6.2-sol` (or `gpt-6.3-astra`, your choice) |
 | **2026-12-11** | OpenAI | `gpt-5-mini` | `gpt-6.1-terra` |
 | **2026-12-11** | OpenAI | `gpt-5-nano` | `gpt-6-luna` |
-| **2026-12-11** | OpenAI | `gpt-5-pro`, `o3-pro` | `gpt-6.1-sol` with `reasoning.mode: pro` (review) |
+| **2026-12-11** | OpenAI | `gpt-5-pro`, `o3-pro` | `gpt-6.2-sol` with `reasoning.mode: pro` (review) |
 | 2027-01-06 | OpenAI | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts` | `gpt-realtime-2.1-mini` (review) |
-| 2027-01-14 | OpenAI | dated `gpt-4o` / `gpt-4.1` snapshots | `gpt-6-luna` |
+| 2027-01-14 | OpenAI | `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini` (+ dated snapshots) | `gpt-6-luna` |
 | 2027-01-20 | OpenAI | `gpt-realtime`, `gpt-audio` families | `gpt-realtime-2.1`, `gpt-audio-1.5` |
 | 2027-01-22 | Anthropic | `claude-opus-4-5`, `claude-opus-4-5-20251101` | `claude-opus-5-5` |
 | 2027-02-01 | OpenAI | `gpt-5.5-cyber-preview` | none (review) |
 | 2027-02-10 | OpenAI | `gpt-image-2` | `gpt-image-2.6-flare` |
 | 2027-02-26 | OpenAI | `whisper-1`, `gpt-4o-transcribe` family, `/v1/audio/translations` | `gpt-transcribe` |
-| 2027-04-01 | OpenAI | `gpt-5.1`, `gpt-5.3-codex`, `gpt-5.4-nano` | `gpt-6-sol`, `gpt-6-luna` |
+| 2027-04-01 | OpenAI | `gpt-5.1`, `gpt-5.3-codex`, `gpt-5.4-nano` | `gpt-6.2-sol`, `gpt-6-luna` |
+| 2027-06-01 | OpenAI | `gpt-realtime-2`, `gpt-live-1` | `gpt-realtime-2.1`, `gpt-live-1.1` |
 
 Full data with sources and check dates: [`rules/openai.json`](rules/openai.json), [`rules/anthropic.json`](rules/anthropic.json).
 
@@ -126,7 +127,7 @@ To add or update a retirement, edit `rules/<provider>.json`, bump its `checked` 
 
 ## Status
 
-v1.0.1. In a library that lists many models on purpose, its tests still mention old ids: add `tests` and `*/tests` to `.apifixignore` if you don't want them in the PR. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
+v1.0.2. In a library that lists many models on purpose, its tests still mention old ids: add `tests` and `*/tests` to `.apifixignore` if you don't want them in the PR. Pin `TalMatalon/apifix@v1` (moves with 1.x fixes) or a full commit SHA.
 
 ## License
 

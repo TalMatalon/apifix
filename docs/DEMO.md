@@ -27,11 +27,11 @@ $ python3 -I apifix.py scan .
     note: Claude 4.7+ models reject non-default temperature/top_p/top_k: apifix removes them from the same call. Guide: https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide#migrating-from-sonnet-45
 [2026-12-11, 15d] config/models.yaml:1  gpt-5-mini -> gpt-6.1-terra  [AUTO-FIX]
     summarizer: gpt-5-mini
-[2026-12-11, 15d] src/agent.py:8  o3-pro -> gpt-6.1-sol  [AUTO-FIX]
+[2026-12-11, 15d] src/agent.py:8  o3-pro -> gpt-6.2-sol  [AUTO-FIX]
     model="o3-pro",
     also: added reasoning={"mode": "pro"}
-    note: The replacement needs reasoning.mode: pro in the Responses API.
-[2026-12-11, 15d] src/settings.py:1  gpt-5 -> gpt-6.1-sol  [AUTO-FIX]
+    note: The replacement needs reasoning.mode: pro in the Responses API. gpt-6.3-astra (OpenAI's flagship, about 4x the price) is a stronger option if you need it; apifix uses the listed replacement.
+[2026-12-11, 15d] src/settings.py:1  gpt-5 -> gpt-6.2-sol  [AUTO-FIX]
     MODEL = "gpt-5"
 
 Not scanned (1):
@@ -54,7 +54,7 @@ $ python3 -I apifix.py fix . --dry-run --diff
  def research(q):
      return client.responses.create(
 -        model="o3-pro",
-+        model="gpt-6.1-sol",
++        model="gpt-6.2-sol",
 +        reasoning={"mode": "pro"},
          input=q,
      )
@@ -72,7 +72,7 @@ $ python3 -I apifix.py fix . --dry-run --diff
 +++ b/src/settings.py
 @@ -1 +1 @@
 -MODEL = "gpt-5"
-+MODEL = "gpt-6.1-sol"
++MODEL = "gpt-6.2-sol"
 Would rewrite 4 call sites in 3 files.
 Items marked REVIEW were left for a person:
 3 call sites will break (0 AUTO-FIX, 3 REVIEW). Data checked 2026-11-26, rules 0234044e951d.
@@ -137,7 +137,7 @@ Items marked REVIEW were left for a person:
 (exit 0)
 
 $ cat src/settings.py
-MODEL = "gpt-6.1-sol"
+MODEL = "gpt-6.2-sol"
 TIMEOUT = 30  # added by a person after the scan
 (exit 0)
 

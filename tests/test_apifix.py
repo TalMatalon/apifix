@@ -99,12 +99,12 @@ class RulesDataTest(unittest.TestCase):
         _, rules = apifix.load_rules(RULES_DIR)
         dec11 = {r["old"]: r["new"] for r in rules if r["shutdown"] == "2026-12-11"}
         expected = {
-            "gpt-5": "gpt-6.1-sol", "gpt-5-2025-08-07": "gpt-6.1-sol",
+            "gpt-5": "gpt-6.2-sol", "gpt-5-2025-08-07": "gpt-6.2-sol",
             "gpt-5-mini": "gpt-6.1-terra", "gpt-5-mini-2025-08-07": "gpt-6.1-terra",
             "gpt-5-nano": "gpt-6-luna", "gpt-5-nano-2025-08-07": "gpt-6-luna",
-            "gpt-5-pro": "gpt-6.1-sol", "gpt-5-pro-2025-10-06": "gpt-6.1-sol",
-            "o3": "gpt-6.1-sol", "o3-2025-04-16": "gpt-6.1-sol",
-            "o3-pro": "gpt-6.1-sol", "o3-pro-2025-06-10": "gpt-6.1-sol",
+            "gpt-5-pro": "gpt-6.2-sol", "gpt-5-pro-2025-10-06": "gpt-6.2-sol",
+            "o3": "gpt-6.2-sol", "o3-2025-04-16": "gpt-6.2-sol",
+            "o3-pro": "gpt-6.2-sol", "o3-pro-2025-06-10": "gpt-6.2-sol",
         }
         self.assertEqual(dec11, expected)
 
@@ -119,7 +119,7 @@ class MatchingTest(unittest.TestCase):
         self.assertEqual(self.found('m = "gpt-5-mini"'), ["gpt-5-mini"])
         self.assertEqual(self.found('m = "gpt-5-mini-2025-08-07"'), ["gpt-5-mini-2025-08-07"])
         self.assertEqual(self.found('requests.post(BASE + "/v1/evals")'), ["/v1/evals"])
-        for safe in ('"gpt-5.2"', '"gpt-5.4-mini"', '"gpt-5-search-api"', '"gpt-6.1-sol"', '"o3-mini"',
+        for safe in ('"gpt-5.2"', '"gpt-5.4-mini"', '"gpt-5-search-api"', '"gpt-6.2-sol"', '"o3-mini"',
                      '"o30"', '"pro3"', "my_gpt-5", '"claude-sonnet-4-6"', '"claude-sonnet-4-5-v2"'):
             self.assertEqual(self.found(f"m = {safe}"), [], safe)
 
@@ -175,7 +175,7 @@ class FixTest(unittest.TestCase):
     def test_simple_swap(self):
         with Repo({"a.py": 'client.responses.create(model="gpt-5", input="hi")\n'}) as r:
             self.assertEqual(fix(r), 1)
-            self.assertEqual(r.read("a.py"), 'client.responses.create(model="gpt-6.1-sol", input="hi")\n')
+            self.assertEqual(r.read("a.py"), 'client.responses.create(model="gpt-6.2-sol", input="hi")\n')
             self.assertEqual(scan(r), [])
 
     def test_chain_is_followed(self):
@@ -269,9 +269,9 @@ class FixTest(unittest.TestCase):
         with Repo({"a.py": py, "b.js": js}) as r:
             fix(r)
             self.assertEqual(r.read("a.py"),
-                             'r = client.responses.create(model="gpt-6.1-sol", reasoning={"mode": "pro"}, input="hi")\n')
+                             'r = client.responses.create(model="gpt-6.2-sol", reasoning={"mode": "pro"}, input="hi")\n')
             self.assertEqual(r.read("b.js"), ("const r = await client.responses.create({\n"
-                                              "  model: \"gpt-6.1-sol\",\n"
+                                              "  model: \"gpt-6.2-sol\",\n"
                                               "  reasoning: { mode: \"pro\" },\n"
                                               "  input: q,\n"
                                               "});\n"))
@@ -281,13 +281,13 @@ class FixTest(unittest.TestCase):
         with Repo({"a.ts": src}) as r:
             fix(r)
             self.assertEqual(r.read("a.ts"),
-                             "client.responses.create({\n    model: 'gpt-6.1-sol',\n    reasoning: { mode: \"pro\" },\n});\n")
+                             "client.responses.create({\n    model: 'gpt-6.2-sol',\n    reasoning: { mode: \"pro\" },\n});\n")
 
     def test_o3_pro_model_as_last_argument(self):
         with Repo({"a.py": 'client.responses.create(input=q, model="gpt-5-pro")'}) as r:
             fix(r)
             self.assertEqual(r.read("a.py"),
-                             'client.responses.create(input=q, model="gpt-6.1-sol", reasoning={"mode": "pro"})')
+                             'client.responses.create(input=q, model="gpt-6.2-sol", reasoning={"mode": "pro"})')
 
     def test_o3_pro_needs_review_outside_responses_api_or_with_reasoning_set(self):
         cases = {
@@ -307,7 +307,7 @@ class FixTest(unittest.TestCase):
         src = 'a = "gpt-5"; b = "gpt-5-mini"\r\nc = "o3"\r\n'
         with Repo({"a.py": src}) as r:
             self.assertEqual(fix(r), 3)
-            self.assertEqual(r.read("a.py"), 'a = "gpt-6.1-sol"; b = "gpt-6.1-terra"\r\nc = "gpt-6.1-sol"\r\n')
+            self.assertEqual(r.read("a.py"), 'a = "gpt-6.2-sol"; b = "gpt-6.1-terra"\r\nc = "gpt-6.2-sol"\r\n')
 
     def test_fix_is_idempotent(self):
         with Repo({"a.py": 'm = "gpt-5-nano"'}) as r:
@@ -327,7 +327,7 @@ class CliTest(unittest.TestCase):
     def test_exit_codes(self):
         with Repo({"a.py": 'm = "gpt-5"'}) as r:
             self.assertEqual(self.run_cli("scan", r.root)[0], 1)
-        with Repo({"a.py": 'm = "gpt-6.1-sol"'}) as r:
+        with Repo({"a.py": 'm = "gpt-6.2-sol"'}) as r:
             code, out = self.run_cli("scan", r.root)
             self.assertEqual(code, 0)
             self.assertIn("No retiring", out)
@@ -337,7 +337,7 @@ class CliTest(unittest.TestCase):
             _, out = self.run_cli("scan", r.root, "--format", "json")
             doc = json.loads(out)
             self.assertEqual(doc["schema_version"], 1)
-            self.assertEqual(doc["findings"][0]["replace_with"], "gpt-6.1-sol")
+            self.assertEqual(doc["findings"][0]["replace_with"], "gpt-6.2-sol")
             self.assertEqual(doc["findings"][0]["usage"], "assignment")
             _, out = self.run_cli("scan", r.root, "--format", "github")
             self.assertTrue(out.startswith("::"))
@@ -389,11 +389,11 @@ class HoldoutRegressionTest(unittest.TestCase):
 
     def test_ts_generic_and_optional_chaining_callee(self):
         _, out = self.fixed("a.ts", 'const r = await client?.responses.parse<Answer>({ model: "o3-pro", input: q });\n')
-        self.assertIn('model: "gpt-6.1-sol", reasoning: { mode: "pro" }, input: q', out)
+        self.assertIn('model: "gpt-6.2-sol", reasoning: { mode: "pro" }, input: q', out)
 
     def test_trailing_comment_on_last_model_argument_stays_on_its_line(self):
         _, out = self.fixed("a.py", 'r = client.responses.create(\n    input=q,\n    model="o3-pro"  # last\n)\n')
-        self.assertEqual(out, 'r = client.responses.create(\n    input=q,\n    model="gpt-6.1-sol",  # last\n'
+        self.assertEqual(out, 'r = client.responses.create(\n    input=q,\n    model="gpt-6.2-sol",  # last\n'
                               '    reasoning={"mode": "pro"}\n)\n')
 
     def test_first_argument_on_open_paren_line_keeps_line_break(self):
@@ -424,7 +424,7 @@ class Holdout3RegressionTest(unittest.TestCase):
     def test_placeholder_before_id_is_review_but_provider_prefix_renames(self):
         self.unchanged_review("a.py", 'b = f"{prefix}gpt-5"\n')
         _, out = self.fixed("a.ts", "const id = `${provider}/gpt-5`;\n")
-        self.assertEqual(out, "const id = `${provider}/gpt-6.1-sol`;\n")
+        self.assertEqual(out, "const id = `${provider}/gpt-6.2-sol`;\n")
 
     def test_id_followed_by_dash_placeholder_is_reported_as_review(self):
         f = self.unchanged_review("a.ts", "const a = `gpt-5-${tier}`;\n")
@@ -435,10 +435,10 @@ class Holdout3RegressionTest(unittest.TestCase):
         self.unchanged_review("a.py", 'a = "gpt-5" + "-mini"\n')
         self.unchanged_review("a.js", 'const a = "my-" + "gpt-5";\n')
         _, out = self.fixed("a.py", 'a = "gpt-5" + "\\n"\n')
-        self.assertIn("gpt-6.1-sol", out)
+        self.assertIn("gpt-6.2-sol", out)
 
     def test_rename_onto_existing_key_is_review(self):
-        self.unchanged_review("a.py", 'PRICES = {"gpt-5": 1.25, "gpt-6.1-sol": 1.5}\n')
+        self.unchanged_review("a.py", 'PRICES = {"gpt-5": 1.25, "gpt-6.2-sol": 1.5}\n')
 
     def test_spread_in_call_renames_with_a_warning_unless_the_file_sets_sampling_params(self):
         # Policy (Tal): a spread with no temperature/top_p/top_k anywhere in the file is an automatic rename.
@@ -468,7 +468,7 @@ class Holdout3RegressionTest(unittest.TestCase):
 
     def test_jsx_closing_tag_is_not_a_regex(self):
         _, out = self.fixed("a.tsx", 'const x = <select><option value="o3-pro">P</option><option value="o3">S</option></select>;\n')
-        self.assertIn('value="gpt-6.1-sol">S', out)
+        self.assertIn('value="gpt-6.2-sol">S', out)
 
 
 class CatalogTest(unittest.TestCase):
@@ -488,8 +488,8 @@ class CatalogTest(unittest.TestCase):
         self.unchanged_review("models.ts", "type ChatModel = " + " | ".join(f"'{m}'" for m in self.MANY) + ";\n")
 
     def test_short_fallback_list_still_renames(self):
-        _, out = self.fixed("a.py", 'FALLBACK = ["gpt-5", "gpt-4.1", "o4-mini"]\n')
-        self.assertEqual(out, 'FALLBACK = ["gpt-6.1-sol", "gpt-4.1", "o4-mini"]\n')
+        _, out = self.fixed("a.py", 'FALLBACK = ["gpt-5", "gpt-4.1-nano", "o4-mini"]\n')
+        self.assertEqual(out, 'FALLBACK = ["gpt-6.2-sol", "gpt-4.1-nano", "o4-mini"]\n')
 
     def test_table_keyed_by_model_is_review(self):
         self.unchanged_review("prices.py", 'PRICE = {"gpt-5": 1.25, "o3": 2.0, "gpt-4.1": 2.0, "gpt-4o": 2.5}\n')
@@ -546,6 +546,43 @@ class EmbeddedCodemodTest(unittest.TestCase):
         f, out = self.fixed("a.sh", src)
         self.assertFalse(f[0]["auto_fixable"])
         self.assertEqual(out, src)
+
+
+class Rules20261216Test(unittest.TestCase):
+    """OpenAI deprecations page re-checked 2026-12-16: GPT-5 / o3 -> gpt-6.2-sol, new gpt-realtime-2 and
+    gpt-live-1 shutdowns, and GPT-6.3 Astra named as the stronger (pricier) option in the note."""
+
+    def fixed(self, rel, src):
+        with Repo({rel: src}) as r:
+            f = scan(r)
+            apifix.apply_fixes(r.root, f)
+            return f, r.read(rel)
+
+    def test_gpt5_and_o3_go_to_listed_replacement_and_mention_astra(self):
+        f, out = self.fixed("a.py", 'A = "gpt-5"\nB = "o3-2025-04-16"\n')
+        self.assertEqual(out, 'A = "gpt-6.2-sol"\nB = "gpt-6.2-sol"\n')
+        self.assertTrue(all("gpt-6.3-astra" in x["note"] for x in f))
+
+    def test_current_models_are_not_findings(self):
+        src = 'M = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-realtime-2.1", "gpt-live-1.1"]\n'
+        f, out = self.fixed("a.py", src)
+        self.assertEqual(f, [])
+        self.assertEqual(out, src)
+
+    def test_realtime_2_and_live_1_rename_without_touching_their_successors(self):
+        src = 'R = "gpt-realtime-2"\nL = "gpt-live-1"\nR2 = "gpt-realtime-2.1"\nL2 = "gpt-live-1.1"\n'
+        f, out = self.fixed("a.py", src)
+        self.assertEqual(sorted(x["found"] for x in f), ["gpt-live-1", "gpt-realtime-2"])
+        self.assertEqual(out, 'R = "gpt-realtime-2.1"\nL = "gpt-live-1.1"\nR2 = "gpt-realtime-2.1"\nL2 = "gpt-live-1.1"\n')
+
+    def test_undated_gpt4o_and_gpt41_now_retire_but_nano_does_not(self):
+        f, out = self.fixed("a.py", 'M = ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"]\n')
+        self.assertEqual(out, 'M = ["gpt-6-luna", "gpt-6-luna", "gpt-6-luna", "gpt-6-luna", "gpt-4.1-nano"]\n')
+
+    def test_fix_is_idempotent(self):
+        with Repo({"a.py": 'A = "gpt-5"\nR = "gpt-realtime-2"\n'}) as r:
+            fix(r)
+            self.assertEqual(scan(r), [])
 
 
 if __name__ == "__main__":
