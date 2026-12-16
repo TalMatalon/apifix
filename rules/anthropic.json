@@ -1,6 +1,6 @@
 {
   "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
-  "checked": "2026-11-26",
+  "checked": "2026-12-16",
   "provider": "anthropic",
   "scope": "Anthropic API only. Bedrock and Vertex AI ids (anthropic.claude-..., claude-...@date) follow their own schedules and are not matched.",
   "entries": [

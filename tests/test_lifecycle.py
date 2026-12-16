@@ -101,7 +101,7 @@ class LifecycleTest(unittest.TestCase):
             findings = scan(r)
             # inject a defect into the planned text (drops a closing quote); only the syntax guard can stop it
             with mock.patch.object(apply_mod, "plan_text",
-                                   lambda text, items: (text.replace('"gpt-5"', '"gpt-6.1-sol'), items, [])):
+                                   lambda text, items: (text.replace('"gpt-5"', '"gpt-6.2-sol'), items, [])):
                 res = apifix.apply_plan(r.root, findings)
             self.assertEqual(res["applied"], [])
             self.assertEqual(sorted(s["path"] for s in res["skipped"]), ["a.py", "b.json"])
@@ -113,10 +113,10 @@ class LifecycleTest(unittest.TestCase):
         with Repo({"a.py": 'm = "gpt-5"\n'}) as r:
             findings = scan(r)
             with mock.patch.object(apply_mod, "plan_text",
-                                   lambda text, items: (text.replace('"gpt-5"', '"gpt-6.1-sol'), items, [])), \
+                                   lambda text, items: (text.replace('"gpt-5"', '"gpt-6.2-sol'), items, [])), \
                     mock.patch.object(apply_mod, "check_syntax", lambda *a: None):
                 apifix.apply_plan(r.root, findings)
-            self.assertEqual(r.read("a.py"), b'm = "gpt-6.1-sol\n')
+            self.assertEqual(r.read("a.py"), b'm = "gpt-6.2-sol\n')
 
     def test_mutation_without_state_check_a_moved_id_is_corrupted(self):
         # Mutation check for the per-file hash: without it, a stale plan writes at the wrong offsets.
@@ -135,7 +135,7 @@ class LifecycleTest(unittest.TestCase):
         with Repo({"run.sh": b'\xef\xbb\xbfMODEL="gpt-5"\r\necho hi\r\n'}) as r:
             os.chmod(r.path("run.sh"), 0o750)
             apifix.apply_fixes(r.root, scan(r))
-            self.assertEqual(r.read("run.sh"), b'\xef\xbb\xbfMODEL="gpt-6.1-sol"\r\necho hi\r\n')
+            self.assertEqual(r.read("run.sh"), b'\xef\xbb\xbfMODEL="gpt-6.2-sol"\r\necho hi\r\n')
             self.assertEqual(stat.S_IMODE(os.stat(r.path("run.sh")).st_mode), 0o750)
             self.assertFalse([n for n in os.listdir(r.root) if n.startswith(".apifix-")], "temp file left behind")
 
@@ -145,17 +145,17 @@ class LifecycleTest(unittest.TestCase):
             os.link(outside.path("x.py"), r.path("x.py"))
             apifix.apply_fixes(r.root, scan(r))
             self.assertEqual(outside.read("x.py"), b'm = "gpt-5"\n', "atomic replace breaks the link instead")
-            self.assertEqual(r.read("x.py"), b'm = "gpt-6.1-sol"\n')
+            self.assertEqual(r.read("x.py"), b'm = "gpt-6.2-sol"\n')
 
     def test_undo_restores_exactly_and_refuses_after_edits(self):
         with Repo({"a.py": PY, "b.py": 'm = "gpt-5"\n'}, git=True) as r:
             code, out = cli("fix", r.root)
             self.assertEqual(r.read("a.py"), PY_FIXED)
             self.assertIn("Undo with", out)
-            r.write("b.py", 'm = "gpt-6.1-sol"  # edited\n')
+            r.write("b.py", 'm = "gpt-6.2-sol"  # edited\n')
             code, out = cli("undo", r.root)
             self.assertEqual(r.read("a.py"), PY.encode())
-            self.assertEqual(r.read("b.py"), b'm = "gpt-6.1-sol"  # edited\n')
+            self.assertEqual(r.read("b.py"), b'm = "gpt-6.2-sol"  # edited\n')
             self.assertIn("not restored: b.py", out)
             self.assertEqual(code, 1)
 
@@ -180,7 +180,7 @@ class LifecycleTest(unittest.TestCase):
             self.assertIn("reasoning", f[0]["review_reason"])
 
     def test_exit_codes(self):
-        with Repo({"a.py": 'm = "gpt-6.1-sol"\n'}) as r:
+        with Repo({"a.py": 'm = "gpt-6.2-sol"\n'}) as r:
             self.assertEqual(cli("scan", r.root)[0], 0)
             os.symlink(r.path("a.py"), r.path("link.py"))
             self.assertEqual(cli("scan", r.root)[0], 0, "a symlink alone does not make the scan incomplete")
